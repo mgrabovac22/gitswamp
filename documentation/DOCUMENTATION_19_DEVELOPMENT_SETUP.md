@@ -354,6 +354,34 @@ npm run tauri dev
 # 4. Check console for errors
 ```
 
+### 6.4 Automated Coverage
+
+From `software/gitswamp`, run the desktop frontend checks:
+
+```sh
+npm ci
+npm test
+npm run test:typecheck
+npm run test:coverage
+```
+
+The frontend report is written to `coverage/index.html`. It covers the Vue and TypeScript sources exercised by Vitest and includes untested source files in the total. The existing Node and browser suites are not included in that coverage number. To check the 80% target for the full frontend, set `GITSWAMP_COVERAGE_GLOBAL=1` before running `npm run test:coverage`.
+
+Run the backend checks from `software/gitswamp/src-tauri` with Git and Git LFS on `PATH`:
+
+```sh
+rustup component add llvm-tools-preview
+cargo install cargo-llvm-cov --locked --version 0.9.2
+cargo llvm-cov --locked --lib --lcov --output-path target/backend-coverage.lcov
+cargo llvm-cov report --summary-only --json --output-path target/backend-coverage.json
+node ../scripts/check-rust-core-coverage.mjs target/backend-coverage.json
+cargo llvm-cov report --fail-under-lines 80
+```
+
+The last command checks the 80% total target for the instrumented Rust library on the current operating system. Platform-specific code for other systems and ignored tests are not exercised. The LLVM total can include older tests defined inline in source files; the new Rust test files are excluded from that measurement automatically. The GitHub Actions test workflow enforces the coverage thresholds named in `vitest.config.mts` and `scripts/check-rust-core-coverage.mjs`. These per-file checks do not substitute for the whole-layer targets.
+
+The GitHub Actions run summary shows coverage on both pull requests and `main`. Only pushes to `main` attach the two compact JSON files, which expire after three days. The test workflow does not save dependency or compiler caches across runs. Generate the full HTML or LCOV report locally using the commands above.
+
 ## 7. Linting & Formatting
 
 ### 7.1 TypeScript/Vue Linting

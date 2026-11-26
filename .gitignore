@@ -161,6 +161,7 @@ _TeamCity*
 coverage*.json
 coverage*.xml
 coverage*.info
+/software/gitswamp/coverage/
 
 # Visual Studio code coverage results
 *.coverage

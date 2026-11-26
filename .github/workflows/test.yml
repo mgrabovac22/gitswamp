@@ -1,0 +1,73 @@
+name: Desktop tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-tests-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: software/gitswamp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run test:typecheck
+      - run: node --test tests/*.test.mjs
+      - run: npm run test:coverage
+        env:
+          GITSWAMP_COVERAGE_COMPACT: "1"
+      - name: Summarize frontend coverage
+        if: ${{ !cancelled() }}
+        run: |
+          if [ -f coverage/coverage-summary.json ]; then
+            node --input-type=module -e 'import { readFileSync } from "node:fs"; const { lines, branches } = JSON.parse(readFileSync("coverage/coverage-summary.json")).total; console.log(`### Frontend coverage\n\n- Lines: ${lines.pct}% (${lines.covered}/${lines.total})\n- Branches: ${branches.pct}% (${branches.covered}/${branches.total})`);' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        with:
+          name: frontend-coverage
+          path: software/gitswamp/coverage/coverage-summary.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  backend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        working-directory: software/gitswamp/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev git-lfs
+      - run: cargo install cargo-llvm-cov --locked --version 0.9.2
+      - run: cargo llvm-cov --locked --lib --summary-only --json --output-path target/backend-coverage.json
+      - run: node ../scripts/check-rust-core-coverage.mjs target/backend-coverage.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        with:
+          name: backend-coverage
+          path: software/gitswamp/src-tauri/target/backend-coverage.json
+          retention-days: 3
+          if-no-files-found: ignore

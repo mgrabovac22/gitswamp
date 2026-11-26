@@ -1,8 +1,6 @@
 import type { DiffSummary } from "./commitAnalyzerTypes";
 
 const DIFF_FILE_REGEX = /^diff --git a\/(.+?) b\/(.+)$/;
-const LINE_ADDED_REGEX = /^\+(?!\+\+)/;
-const LINE_REMOVED_REGEX = /^-(?!---)/;
 
 const EMPTY_DIFF_SUMMARY: DiffSummary = {
   totalLinesAdded: 0,
@@ -21,21 +19,23 @@ export function parseDiff(rawDiff: string): DiffSummary {
 
   let totalLinesAdded = 0;
   let totalLinesRemoved = 0;
+  let inHunk = false;
   const paths: string[] = [];
 
   for (const line of rawDiff.split("\n")) {
-    const fileMatch = DIFF_FILE_REGEX.exec(line);
-    if (fileMatch) {
-      paths.push(fileMatch[2]);
+    if (line.startsWith("diff --git ")) {
+      inHunk = false;
+      const fileMatch = DIFF_FILE_REGEX.exec(line);
+      if (fileMatch) paths.push(fileMatch[2]);
       continue;
     }
-    if (LINE_ADDED_REGEX.test(line)) {
-      totalLinesAdded += 1;
+    if (line.startsWith("@@ ")) {
+      inHunk = true;
       continue;
     }
-    if (LINE_REMOVED_REGEX.test(line)) {
-      totalLinesRemoved += 1;
-    }
+    if (!inHunk) continue;
+    if (line.startsWith("+")) totalLinesAdded += 1;
+    else if (line.startsWith("-")) totalLinesRemoved += 1;
   }
 
   return buildDiffSummaryFromPaths(paths, {

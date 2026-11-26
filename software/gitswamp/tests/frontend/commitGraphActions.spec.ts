@@ -1,0 +1,135 @@
+import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { nextTick } from "vue";
+import CommitGraph from "@/view/commit/CommitGraph.vue";
+import type { CommitInfo, StashInfo } from "@/types";
+
+const root = "a".repeat(40);
+const head = "b".repeat(40);
+const remote = "c".repeat(40);
+
+function commit(sha: string, message: string, parents: string[], refs: string[] = []): CommitInfo {
+  return { sha, short_sha: sha.slice(0, 7), message, parent_shas: parents, refs, author_name: "Author", author_email: "author@example.invalid", timestamp: 1_700_000_000, time_ago: "now" };
+}
+
+function graph(overrides: Partial<InstanceType<typeof CommitGraph>["$props"]> = {}) {
+  const commits = [commit(remote, "Remote commit", [root], ["origin/topic"]), commit(head, "Current commit", [root], ["main", "origin/main"]), commit(root, "Root commit", [])];
+  const wrapper = mount(CommitGraph, {
+    props: { repoPath: "/repo/graph", commits, selected: null, hasWorkingChanges: false, currentBranch: "main", headSha: head, ...overrides },
+    global: { stubs: { teleport: true } },
+  });
+  return {
+    wrapper, commits,
+    row: (sha: string) => wrapper.get(`#commit-row-${sha}`),
+    badge: (sha: string, name: string) => wrapper.get(`#commit-row-${sha} [title="${name}"]`),
+    action: (label: string) => {
+      const item = wrapper.findAll("button.ctx-item").find(button => button.find(".ctx-main").text() === label);
+      if (!item) throw new Error(`Missing graph action ${label}`);
+      return item;
+    },
+  };
+}
+
+enableAutoUnmount(afterEach);
+afterEach(() => { localStorage.clear(); vi.useRealTimers(); });
+
+describe("Commit graph interactions", () => {
+  it("selects a commit and preserves additive clicks for multi-selection", async () => {
+    const ui = graph();
+    await ui.row(head).trigger("click");
+    await ui.row(root).trigger("click", { ctrlKey: true });
+    expect(ui.wrapper.emitted("select")).toEqual([[{ commit: ui.commits[1], additive: false }], [{ commit: ui.commits[2], additive: true }]]);
+    await ui.wrapper.setProps({ selectedShas: [head, root] });
+    expect(ui.row(head).classes()).toContain("selected-commit-row--multi");
+    expect(ui.row(root).classes()).toContain("selected-commit-row--multi");
+  });
+
+  it("debounces searches and forwards only the trimmed latest query", async () => {
+    vi.useFakeTimers();
+    const { wrapper } = graph();
+    const search = wrapper.get('input[placeholder^="Search commits"]');
+    await search.setValue("author");
+    await vi.advanceTimersByTimeAsync(200);
+    await search.setValue("  coauthor:marin  ");
+    await vi.advanceTimersByTimeAsync(299);
+    expect(wrapper.emitted("search")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(wrapper.emitted("search")).toEqual([["coauthor:marin"]]);
+    await search.setValue(" ");
+    await vi.advanceTimersByTimeAsync(300);
+    expect(wrapper.emitted("clearSearch")).toHaveLength(1);
+  });
+
+  it("distinguishes a remote-only branch, a local branch and a tag on checkout", async () => {
+    const ui = graph({ tags: [{ name: "v1.0", sha: root, message: null, is_annotated: false }] });
+    await ui.badge(remote, "topic").trigger("dblclick");
+    await ui.badge(head, "main").trigger("dblclick");
+    await ui.badge(root, "v1.0").trigger("dblclick");
+    expect(ui.wrapper.emitted("checkoutRemoteBranch")).toEqual([["topic"]]);
+    expect(ui.wrapper.emitted("checkoutBranch")).toEqual([["main"]]);
+    expect(ui.wrapper.emitted("checkout")).toEqual([[root]]);
+  });
+
+  it("passes a fully qualified branch ref to Branch Workspace for each badge type", async () => {
+    const ui = graph();
+    await ui.badge(head, "main").trigger("contextmenu");
+    await ui.action("Open Branch Workspace").trigger("click");
+    await ui.badge(remote, "topic").trigger("contextmenu");
+    await ui.action("Open Branch Workspace").trigger("click");
+    expect(ui.wrapper.emitted("openBranchWorkspace")).toEqual([["refs/heads/main"], ["refs/remotes/origin/topic"]]);
+  });
+
+  it("selects the intended base for an ancestor and for a remote branch", async () => {
+    const ui = graph();
+    await ui.row(root).trigger("contextmenu");
+    await ui.action("Interactive Rebase from Here").trigger("click");
+    await ui.badge(remote, "topic").trigger("contextmenu");
+    await ui.action("Interactive Rebase onto origin/topic").trigger("click");
+    expect(ui.wrapper.emitted("requestInteractiveRebase")).toEqual([[root], [remote]]);
+  });
+
+  it("sends a tag deletion without deleting the branch or checking out another commit", async () => {
+    const ui = graph({ tags: [{ name: "v1.0", sha: root, message: null, is_annotated: false }] });
+    await ui.badge(root, "v1.0").trigger("contextmenu");
+    await ui.action("Delete tag").trigger("click");
+    expect(ui.wrapper.emitted("deleteTag")).toEqual([["v1.0"]]);
+    expect(ui.wrapper.emitted("deleteBranch")).toBeUndefined();
+    expect(ui.wrapper.emitted("checkout")).toBeUndefined();
+  });
+
+  it("routes patch export to the commit and patch import to the worktree", async () => {
+    const ui = graph({ hasWorkingChanges: true });
+    await ui.row(head).trigger("contextmenu");
+    await ui.action("Save as patch\u2026").trigger("click");
+    const badge = ui.wrapper.findAll("span").find(span => /^\S+ Working/.test(span.text()))!;
+    await badge.trigger("contextmenu");
+    await ui.action("Import patch\u2026").trigger("click");
+    expect(ui.wrapper.emitted("requestPatch")).toEqual([[{ kind: "export", sha: head }], [{ kind: "import" }]]);
+  });
+
+  it("keeps stash identity when selecting a stash anchored to a specific commit", async () => {
+    const stash: StashInfo = { index: 3, stash_sha: "stash-id", parent_sha: head, message: "Unfinished change", branch: "main", timestamp: "" };
+    const ui = graph({ stashes: [stash] });
+    const badge = ui.row(head).findAll('[title]').find(item => /stash/i.test(item.attributes("title") ?? ""));
+    expect(badge).toBeDefined();
+    await badge!.trigger("contextmenu");
+    const view = ui.wrapper.findAll("button").find(button => button.text() === "View changes");
+    expect(view).toBeDefined();
+    await view!.trigger("click");
+    expect(ui.wrapper.emitted("selectStash")?.[0][0]).toMatchObject(stash);
+    expect(ui.wrapper.emitted("stashPop")).toBeUndefined();
+  });
+
+  it("restores saved column visibility and can reset it to the defaults", async () => {
+    localStorage.setItem("gitswamp-graph-columns", JSON.stringify({ message: false, authorEmail: true }));
+    const { wrapper } = graph();
+    await nextTick();
+    expect(wrapper.text()).toContain("author@example.invalid");
+    expect(wrapper.text()).not.toContain("Commit Message");
+    await wrapper.get('[title="Graph columns settings"]').trigger("click");
+    const reset = wrapper.findAll("button").find(item => item.text() === "Reset to Default")!;
+    await reset.trigger("click");
+    expect(JSON.parse(localStorage.getItem("gitswamp-graph-columns")!).message).toBe(true);
+    expect(JSON.parse(localStorage.getItem("gitswamp-graph-columns")!).authorEmail).toBe(false);
+  });
+});

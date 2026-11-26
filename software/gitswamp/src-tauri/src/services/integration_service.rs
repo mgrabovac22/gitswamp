@@ -2202,6 +2202,10 @@ impl IntegrationService {
 }
 
 #[cfg(test)]
+#[path = "integration_service_regression_tests.rs"]
+mod regression;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

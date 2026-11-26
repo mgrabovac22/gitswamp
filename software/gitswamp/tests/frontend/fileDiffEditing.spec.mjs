@@ -1,53 +1,32 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import test from "node:test";
-import { compileScript, parse } from "@vue/compiler-sfc";
-import { createRenderer, h, nextTick, reactive, ref } from "vue";
-import ts from "typescript";
+import { test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { createRenderer, h, nextTick, reactive } from "vue";
+import * as codeView from "@/shared/codeView";
+import FileDiffViewer from "@/shared/ui/FileDiffViewer.vue";
 
-const require = createRequire(import.meta.url);
-function evaluate(source, mocks = {}) {
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
-  });
-  const module = { exports: {} };
-  new Function("require", "module", "exports", outputText)(id => {
-    if (Object.hasOwn(mocks, id)) return mocks[id];
-    if (id.endsWith(".vue") || id.endsWith(".gif")) return {};
-    return require(id);
-  }, module, module.exports);
-  return module.exports;
-}
-const read = path => readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
-const codeView = evaluate(read("shared/config/code-view/index.ts"));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+vi.mock("@/shared/config/code-view/useDiffSyntax", () => ({ useDiffSyntax: () => ({ get: () => undefined }) }));
+vi.mock("@/shared/config/diffViewCache", () => ({
+  getCachedDiffText: () => null, getCachedStructuredDiff: () => null,
+  pruneDiffViewerCaches() {}, setCachedDiffText() {}, setCachedStructuredDiff() {},
+}));
+vi.mock("@/shared/notifications/useToast", () => ({ useToast: () => ({ info() {}, error() {} }) }));
+vi.mock("@/domain/git/UseGit", async () => {
+  const { ref } = await import("vue");
+  return { useGit: () => ({ providerTokens: ref({}), githubToken: ref(null) }) };
+});
 const renderer = createRenderer({
   patchProp() {}, insert() {}, remove() {}, createElement: () => ({}),
   createText: () => ({}), createComment: () => ({}), setText() {}, setElementText() {},
   parentNode: () => null, nextSibling: () => null,
 });
-globalThis.localStorage = { getItem: () => null };
-globalThis.document = { addEventListener() {}, removeEventListener() {} };
-globalThis.window = { addEventListener() {}, removeEventListener() {} };
-globalThis.requestAnimationFrame = callback => setTimeout(callback, 0);
 
 async function tick() { await nextTick(); await new Promise(resolve => setImmediate(resolve)); await nextTick(); }
 function mountViewer() {
   const calls = [];
-  const source = compileScript(parse(read("shared/ui/FileDiffViewer.vue")).descriptor, { id: "diff-test" }).content;
-  const component = evaluate(source, {
-    "@tauri-apps/api/core": { invoke: (command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })) },
-    "@/shared/codeView": codeView,
-    "@/shared/config/code-view/useDiffSyntax": { useDiffSyntax: () => ({ get: () => undefined }) },
-    "@/shared/config/imagePreview": evaluate(read("shared/config/imagePreview.ts")),
-    "@/shared/config/diffViewCache": {
-      getCachedDiffText: () => null, getCachedStructuredDiff: () => null,
-      pruneDiffViewerCaches() {}, setCachedDiffText() {}, setCachedStructuredDiff() {},
-    },
-    "@/shared/notifications/useToast": { useToast: () => ({ info() {}, error() {} }) },
-    "@/domain/git/UseGit": { useGit: () => ({ providerTokens: ref({}), githubToken: ref(null) }) },
-  }).default;
-  component.render = () => null;
+  vi.mocked(invoke).mockImplementation((command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })));
+  const component = { ...FileDiffViewer, render: () => null };
   const props = reactive({ repoPath: "repo", filePath: "a.ts", staged: false, commitSha: null });
   const app = renderer.createApp({ render: () => h(component, props) });
   app.mount({});

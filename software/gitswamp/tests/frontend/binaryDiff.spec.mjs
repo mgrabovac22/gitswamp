@@ -1,21 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import test from "node:test";
-import { compileScript, parse } from "@vue/compiler-sfc";
+import { test, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
 import { createRenderer, h, nextTick, reactive } from "vue";
-import ts from "typescript";
+import * as images from "@/shared/config/imagePreview";
+import * as preview from "@/shared/config/binaryPreview";
+import BinaryDiffViewer from "@/shared/ui/BinaryDiffViewer.vue";
 
-const require = createRequire(import.meta.url);
-const read = name => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
-function evaluate(source, mocks = {}) {
-  const module = { exports: {} };
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } });
-  new Function("require", "module", "exports", outputText)(id => mocks[id] ?? require(id), module, module.exports);
-  return module.exports;
-}
-const images = evaluate(read("shared/config/imagePreview.ts"));
-const preview = evaluate(read("shared/config/binaryPreview.ts"), { "./imagePreview": images });
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 function png(width = 32, height = 24) {
   const bytes = new Uint8Array(45);
   bytes.set([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -37,13 +28,8 @@ function mount() {
   let next = 0;
   URL.createObjectURL = () => { const url = `blob:test-${++next}`; live.add(url); return url; };
   URL.revokeObjectURL = url => { live.delete(url); revoked.push(url); };
-  const source = compileScript(parse(read("shared/ui/BinaryDiffViewer.vue")).descriptor, { id: "binary-test" }).content;
-  const component = evaluate(source, {
-    "@tauri-apps/api/core": { invoke: (command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })) },
-    "@/shared/config/imagePreview": images,
-    "@/shared/config/binaryPreview": preview,
-  }).default;
-  component.render = () => null;
+  vi.mocked(invoke).mockImplementation((command, args) => new Promise((resolve, reject) => calls.push({ command, args, resolve, reject })));
+  const component = { ...BinaryDiffViewer, render: () => null };
   const props = reactive({ repoPath: "repo", filePath: "a.png", staged: false, commitSha: null });
   const app = renderer.createApp({ render: () => h(component, props) });
   app.mount({});

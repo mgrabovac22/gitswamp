@@ -217,55 +217,5 @@ pub fn preview(path: &str, file_path: &str) -> Result<Option<ConflictPreviewFile
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reports_complete_marker_ranges_and_excludes_diff3_ancestor_from_code() {
-        let bytes = b"context\r\n<<<<<<< HEAD\r\nours\r\n||||||| base\r\nbase\r\n=======\r\ntheirs\r\n>>>>>>> topic\r\n<<<<<<<< next\nnext\n========\nnext\n>>>>>>>> other";
-        assert_eq!(conflict_ranges(bytes), (vec![[2, 8], [9, 13]], false));
-        let (ours, theirs) = excerpt(bytes, [2, 8]);
-        assert_eq!(
-            ours,
-            vec![
-                preview_line(1, b"context", false),
-                preview_line(3, b"ours", true)
-            ]
-        );
-        assert_eq!(
-            theirs,
-            vec![
-                preview_line(1, b"context", false),
-                preview_line(7, b"theirs", true)
-            ]
-        );
-    }
-
-    #[test]
-    fn does_not_invent_conflict_lines_for_unfinished_blocks_or_plain_text() {
-        assert_eq!(
-            conflict_ranges(b"=======\nplain\n>>>>>>> end"),
-            (vec![], false)
-        );
-        assert_eq!(
-            conflict_ranges(b"<<<<<<< HEAD\n=======\npartial"),
-            (vec![], true)
-        );
-        assert_eq!(conflict_ranges(b"<<<<<<<not-a-marker"), (vec![], false));
-    }
-
-    #[test]
-    fn code_excerpt_caps_lines_and_long_rows_per_side() {
-        let line = "x".repeat(MAX_LINE_BYTES * 2);
-        let side = (line + "\n").repeat(MAX_CODE_LINES * 2);
-        let text = format!("<<<<<<< HEAD\n{side}=======\n{side}>>>>>>> topic\n");
-        let (ranges, _) = conflict_ranges(text.as_bytes());
-        let (ours, theirs) = excerpt(text.as_bytes(), ranges[0]);
-        for lines in [ours, theirs] {
-            assert_eq!(lines.len(), MAX_CODE_LINES);
-            assert!(lines
-                .iter()
-                .all(|line| line.conflicted && line.text.len() == MAX_LINE_BYTES + 3));
-        }
-    }
-}
+#[path = "conflict_preview_tests.rs"]
+mod tests;

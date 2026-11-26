@@ -359,15 +359,19 @@ pub(super) fn restore(
 }
 
 #[cfg(test)]
+#[path = "selection_regression_tests.rs"]
+mod regression;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
 
-    fn git(repo: &tempfile::TempDir, args: &[&str]) -> String {
+    pub(super) fn git(repo: &tempfile::TempDir, args: &[&str]) -> String {
         GitRepository::git_cli(repo.path().to_str().unwrap(), args).unwrap()
     }
 
-    fn fixture() -> tempfile::TempDir {
+    pub(super) fn fixture() -> tempfile::TempDir {
         let repo = tempfile::tempdir().unwrap();
         git(&repo, &["init", "--initial-branch=main"]);
         git(&repo, &["config", "user.name", "Stash Test"]);
@@ -381,10 +385,10 @@ mod tests {
         repo
     }
 
-    fn put(repo: &tempfile::TempDir, file: &str, body: &str) {
+    pub(super) fn put(repo: &tempfile::TempDir, file: &str, body: &str) {
         fs::write(repo.path().join(file), body).unwrap();
     }
-    fn get(repo: &tempfile::TempDir, file: &str) -> String {
+    pub(super) fn get(repo: &tempfile::TempDir, file: &str) -> String {
         fs::read_to_string(repo.path().join(file)).unwrap()
     }
 

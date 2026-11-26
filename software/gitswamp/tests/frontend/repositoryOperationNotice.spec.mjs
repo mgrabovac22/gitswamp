@@ -1,25 +1,13 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import test from "node:test";
+import { test, vi } from "vitest";
 import { effectScope, nextTick, ref } from "vue";
-import ts from "typescript";
+import { callTauri } from "@/domain/git/composables/gitCall";
+import { createRepoActions } from "@/domain/git/composables/gitRepositoryActions";
+import { createGitState } from "@/domain/git/composables/gitState";
+import { useRepositoryOperationNotice } from "@/shared/notifications/useRepositoryOperationNotice";
 
-const require = createRequire(import.meta.url);
-function loadSource(path, mocks = {}) {
-  const source = readFileSync(new URL(`../src/${path}`, import.meta.url), "utf8");
-  const { outputText } = ts.transpileModule(source, {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  });
-  const module = { exports: {} };
-  new Function("require", "module", "exports", outputText)(
-    id => Object.hasOwn(mocks, id) ? mocks[id] : require(id), module, module.exports,
-  );
-  return module.exports;
-}
+vi.mock("@/domain/git/composables/gitCall", () => ({ callTauri: vi.fn() }));
 
-const { createGitState } = loadSource("domain/git/composables/gitState.ts");
-const { useRepositoryOperationNotice } = loadSource("shared/notifications/useRepositoryOperationNotice.ts");
 const info = (path, kind = null) => ({
   path, name: path, current_branch: "main", is_clean: true, head_sha: "abc", remotes: [],
   operation: kind ? { kind, message: "Continue operation" } : null,
@@ -39,12 +27,9 @@ function notices(source) {
 function repositoryHarness() {
   const state = createGitState();
   const pending = [];
-  const { createRepoActions } = loadSource("domain/git/composables/gitRepositoryActions.ts", {
-    "./gitCall": { callTauri: (command, { path }) => {
-      assert.equal(command, "get_repo_info");
-      return new Promise(resolve => pending.push(value => resolve(value ?? info(path))));
-    } },
-    "./gitHelpers": { getTokenForUrl: () => null },
+  vi.mocked(callTauri).mockImplementation((command, { path }) => {
+    assert.equal(command, "get_repo_info");
+    return new Promise(resolve => pending.push(value => resolve(value ?? info(path))));
   });
   let finishStatus = () => {};
   const refresh = {
