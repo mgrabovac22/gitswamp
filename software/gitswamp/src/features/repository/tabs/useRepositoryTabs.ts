@@ -73,6 +73,18 @@ export function useRepositoryTabs(options: RepositoryTabsOptions) {
     selectTab(tabs.value[nextIndex].id);
   }
 
+  // toIndex is the tab's final position after reordering. Removing the tab first
+  // means the same index also describes the drop gap between the remaining tabs.
+  function reorderTab(id: string, toIndex: number) {
+    const from = tabs.value.findIndex((tab) => tab.id === id);
+    if (from < 0 || toIndex < 0 || toIndex >= tabs.value.length || from === toIndex) return;
+
+    const next = [...tabs.value];
+    const [moved] = next.splice(from, 1);
+    next.splice(toIndex, 0, moved);
+    tabs.value = next;
+  }
+
   function rememberClosedTab(tab: RepositoryTab) {
     closedTabs.value = [cloneTab(tab), ...closedTabs.value].slice(0, CLOSED_TABS_LIMIT);
   }
@@ -150,6 +162,7 @@ export function useRepositoryTabs(options: RepositoryTabsOptions) {
     restoreTabs,
     selectTab,
     selectAdjacentTab,
+    reorderTab,
     closeTab,
     newTab,
     reopenClosedTab,

@@ -232,4 +232,18 @@ describe("Desktop repository flows", () => {
     await button(settings, "Off").trigger("click");
     expect(hasBackgroundMaintenanceEnabled(getStoredBackgroundMaintenanceSettings())).toBe(false);
   });
+
+  it("persists a tab drag reorder without changing the active tab", async () => {
+    const wrapper = boot({ restore: true });
+    await flushPromises();
+    expect(wrapper.getComponent(RepositoryTabs).props("tabs").map(tab => tab.id)).toEqual(["core", "side"]);
+
+    wrapper.getComponent(RepositoryTabs).vm.$emit("reorderTabs", { id: "side", toIndex: 0 });
+    await flushPromises();
+
+    const saved = JSON.parse(localStorage.getItem("gitswamp-tabs") ?? "{}");
+    expect(saved.tabs.map((tab: { id: string }) => tab.id)).toEqual(["side", "core"]);
+    expect(saved.activeTabId).toBe("core");
+    expect(wrapper.getComponent(RepositoryTabs).props("activeTabId")).toBe("core");
+  });
 });

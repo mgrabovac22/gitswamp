@@ -33,6 +33,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   selectTab: [id: string];
+  reorderTabs: [payload: { id: string; toIndex: number }];
   closeTab: [id: string];
   closeWorkspaceView: [];
   newTab: [];
@@ -53,6 +54,7 @@ const emit = defineEmits<{
   openLogs: [];
 }>();
 
+const tabsScroll = ref<HTMLElement | null>(null);
 const menuRoot = ref<HTMLElement | null>(null);
 const menuButton = ref<HTMLElement | null>(null);
 const menuPanel = ref<HTMLElement | null>(null);
@@ -87,6 +89,169 @@ function closeTabWithMiddleClick(tab: { id: string; repo: RepoInfo | null; label
     return;
   }
   emit("closeTab", tab.id);
+}
+
+interface TabDragState {
+  id: string;
+  pointerId: number;
+  startX: number;
+  startY: number;
+  clientX: number;
+  clientY: number;
+  active: boolean;
+  toIndex: number;
+  indicatorLeft: number;
+}
+
+const TAB_DRAG_THRESHOLD = 4;
+const TAB_EDGE_ZONE = 40;
+const TAB_EDGE_STEP = 12;
+
+const tabDrag = ref<TabDragState | null>(null);
+const suppressClickId = ref<string | null>(null);
+let edgeScrollFrame = 0;
+let previousUserSelect = "";
+let previousCursor = "";
+
+function tabElements(): HTMLElement[] {
+  return Array.from(tabsScroll.value?.querySelectorAll<HTMLElement>("[data-tab-id]") ?? []);
+}
+
+function updateDropTarget(clientX: number) {
+  const state = tabDrag.value;
+  const container = tabsScroll.value;
+  if (!state || !container) return;
+
+  const containerRect = container.getBoundingClientRect();
+  const rects = tabElements()
+    .filter(element => element.dataset.tabId !== state.id)
+    .map(element => element.getBoundingClientRect());
+
+  let index = rects.findIndex(rect => clientX < rect.left + rect.width / 2);
+  if (index < 0) index = rects.length;
+
+  const target = rects[index];
+  const indicatorX = target ? target.left : (rects[rects.length - 1]?.right ?? containerRect.left);
+  state.toIndex = index;
+  state.indicatorLeft = Math.max(0, indicatorX - containerRect.left + container.scrollLeft - 1);
+}
+
+function scheduleEdgeScroll() {
+  if (edgeScrollFrame) return;
+  const step = () => {
+    edgeScrollFrame = 0;
+    const state = tabDrag.value;
+    const container = tabsScroll.value;
+    if (!state?.active || !container) return;
+
+    const rect = container.getBoundingClientRect();
+    let delta = 0;
+    if (state.clientX < rect.left + TAB_EDGE_ZONE) delta = -TAB_EDGE_STEP;
+    else if (state.clientX > rect.right - TAB_EDGE_ZONE) delta = TAB_EDGE_STEP;
+
+    if (delta && container.scrollWidth > container.clientWidth) {
+      const before = container.scrollLeft;
+      container.scrollLeft = Math.max(0, Math.min(container.scrollWidth - container.clientWidth, before + delta));
+      if (container.scrollLeft !== before) updateDropTarget(state.clientX);
+    }
+    edgeScrollFrame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(step) : 0;
+  };
+  edgeScrollFrame = typeof requestAnimationFrame === "function" ? requestAnimationFrame(step) : 0;
+}
+
+function onTabPointerDown(event: PointerEvent, tab: RepositoryTab) {
+  if (event.button !== 0 || tabDrag.value || props.tabs.length < 2) return;
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("[data-tab-close]")) return;
+
+  suppressClickId.value = null;
+  tabDrag.value = {
+    id: tab.id,
+    pointerId: event.pointerId,
+    startX: event.clientX,
+    startY: event.clientY,
+    clientX: event.clientX,
+    clientY: event.clientY,
+    active: false,
+    toIndex: -1,
+    indicatorLeft: 0,
+  };
+  window.addEventListener("pointermove", onTabPointerMove);
+  window.addEventListener("pointerup", onTabPointerUp);
+  window.addEventListener("pointercancel", onTabPointerCancel);
+}
+
+function onTabPointerMove(event: PointerEvent) {
+  const state = tabDrag.value;
+  if (!state || event.pointerId !== state.pointerId) return;
+
+  state.clientX = event.clientX;
+  state.clientY = event.clientY;
+
+  if (!state.active) {
+    if (Math.hypot(event.clientX - state.startX, event.clientY - state.startY) < TAB_DRAG_THRESHOLD) return;
+    state.active = true;
+    previousUserSelect = document.body.style.userSelect;
+    previousCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "grabbing";
+    if (props.activeTabId !== state.id) emit("selectTab", state.id);
+    scheduleEdgeScroll();
+  }
+
+  event.preventDefault();
+  updateDropTarget(event.clientX);
+}
+
+function finishTabDrag() {
+  window.removeEventListener("pointermove", onTabPointerMove);
+  window.removeEventListener("pointerup", onTabPointerUp);
+  window.removeEventListener("pointercancel", onTabPointerCancel);
+  if (edgeScrollFrame && typeof cancelAnimationFrame === "function") cancelAnimationFrame(edgeScrollFrame);
+  edgeScrollFrame = 0;
+  document.body.style.userSelect = previousUserSelect;
+  document.body.style.cursor = previousCursor;
+  tabDrag.value = null;
+}
+
+function onTabPointerUp(event: PointerEvent) {
+  const state = tabDrag.value;
+  if (!state || event.pointerId !== state.pointerId) return;
+
+  const { id, active, toIndex } = state;
+  finishTabDrag();
+  if (active && toIndex >= 0) {
+    suppressClickId.value = id;
+    emit("reorderTabs", { id, toIndex });
+  }
+}
+
+function onTabPointerCancel(event: PointerEvent) {
+  const state = tabDrag.value;
+  if (!state || event.pointerId !== state.pointerId) return;
+  suppressClickId.value = state.id;
+  finishTabDrag();
+}
+
+function onTabClick(tab: RepositoryTab) {
+  if (suppressClickId.value === tab.id) {
+    suppressClickId.value = null;
+    return;
+  }
+  emit("selectTab", tab.id);
+}
+
+function tabDragStyle(id: string) {
+  const state = tabDrag.value;
+  if (!state?.active || state.id !== id) return undefined;
+  return { transform: `translateX(${state.clientX - state.startX}px)` };
+}
+
+function moveTabWithKeyboard(tab: RepositoryTab, direction: -1 | 1) {
+  const from = props.tabs.findIndex(item => item.id === tab.id);
+  const toIndex = from + direction;
+  if (from < 0 || toIndex < 0 || toIndex >= props.tabs.length) return;
+  emit("reorderTabs", { id: tab.id, toIndex });
 }
 
 function toggleMenu() {
@@ -525,6 +690,12 @@ function onWindowReposition() {
 }
 
 function onGlobalKeyDown(event: KeyboardEvent) {
+  if (event.key === "Escape" && tabDrag.value) {
+    suppressClickId.value = tabDrag.value.id;
+    finishTabDrag();
+    return;
+  }
+
   if (event.key === "F1" && !isEditableTarget(event.target)) {
     event.preventDefault();
     openHelpPanel("shortcuts");
@@ -546,6 +717,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (tabDrag.value) finishTabDrag();
   document.removeEventListener("mousedown", onDocumentPointerDown);
   document.removeEventListener("keydown", onGlobalKeyDown);
   window.removeEventListener("resize", onWindowReposition);
@@ -567,18 +739,30 @@ onUnmounted(() => {
       </button>
     </div>
 
-    <div class="tabs-scroll flex items-end gap-px overflow-x-auto overflow-y-hidden flex-1 min-w-0 [app-region:no-drag]">
+    <div ref="tabsScroll" class="tabs-scroll relative flex items-end gap-px overflow-x-auto overflow-y-hidden flex-1 min-w-0 [app-region:no-drag]">
+      <div
+        v-if="tabDrag?.active && tabDrag.toIndex >= 0"
+        class="tab-drop-indicator pointer-events-none absolute bottom-0 h-7 w-0.5 rounded-full bg-[var(--primary)] z-30"
+        :style="{ left: `${tabDrag.indicatorLeft}px` }"
+      />
       <button
         v-for="tab in tabs"
         :key="tab.id"
+        :data-tab-id="tab.id"
         :aria-current="activeTabId === tab.id ? 'page' : undefined"
-        @click="emit('selectTab', tab.id)"
+        :style="tabDragStyle(tab.id)"
+        title="Drag to reorder tabs (Alt + Left/Right)"
+        @pointerdown="onTabPointerDown($event, tab)"
+        @click="onTabClick(tab)"
         @mousedown.middle.prevent.stop="closeTabWithMiddleClick(tab)"
+        @keydown.alt.left.prevent.stop="moveTabWithKeyboard(tab, -1)"
+        @keydown.alt.right.prevent.stop="moveTabWithKeyboard(tab, 1)"
         :class="[
           'h-9 px-3 rounded-t-md flex items-center gap-2 text-xs font-medium transition-colors relative group min-w-0 max-w-48 flex-shrink-0',
           activeTabId === tab.id
             ? 'bg-[var(--card)] text-[var(--foreground)] border-t border-x border-[var(--border)]'
             : 'bg-[var(--background)] text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--secondary)]',
+          tabDrag?.active && tabDrag.id === tab.id && 'tab-dragging',
         ]"
       >
         <Home v-if="!tab.repo" class="w-3 h-3 text-[var(--primary)] flex-shrink-0" />
@@ -587,6 +771,7 @@ onUnmounted(() => {
         <span class="truncate">{{ tab.label }}</span>
         <button
           v-if="tab.repo || tabs.length > 1"
+          data-tab-close
           :title="tab.worktree ? `Close ${tab.label} worktree tab` : `Close ${tab.label} tab`"
           @click.stop="emit('closeTab', tab.id)"
           class="ml-1 p-0.5 rounded hover:bg-[#ef4444]/20 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0"
@@ -744,6 +929,18 @@ onUnmounted(() => {
 <style scoped>
 .tabs-scroll {
   scrollbar-width: none;
+}
+
+.tabs-scroll > button[data-tab-id] {
+  touch-action: none;
+}
+
+.tab-dragging {
+  z-index: 20;
+  cursor: grabbing;
+  opacity: 0.95;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  transition: none;
 }
 
 .tabs-scroll::-webkit-scrollbar {

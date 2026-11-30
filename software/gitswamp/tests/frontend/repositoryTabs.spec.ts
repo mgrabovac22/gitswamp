@@ -79,6 +79,37 @@ describe("Repository tabs", () => {
     expect(f.tabs.value.map(tab => tab.id)).toEqual(["landing"]);
   });
 
+  it("reorders tabs in both directions while keeping the active tab and repository state", () => {
+    const f = fixture();
+    const a = f.add("/repos/a");
+    const b = f.add("/repos/b");
+    const c = f.add("/repos/c");
+    f.selectTab(a);
+
+    f.reorderTab(c, 1);
+    expect(f.tabs.value.map(tab => tab.id)).toEqual(["landing", c, a, b]);
+    expect(f.activeTabId.value).toBe(a);
+
+    f.reorderTab(a, 3);
+    expect(f.tabs.value.map(tab => tab.id)).toEqual(["landing", c, b, a]);
+    expect(f.activeTabId.value).toBe(a);
+    expect(f.openReposList.value.map(value => value.name)).toEqual(["c", "b", "a"]);
+    expect(f.open).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores reorder requests with an unknown tab, invalid index or unchanged position", () => {
+    const f = fixture();
+    const a = f.add("/repos/a");
+    const before = f.tabs.value.map(tab => tab.id);
+
+    f.reorderTab("missing", 1);
+    f.reorderTab(a, -1);
+    f.reorderTab(a, 2);
+    f.reorderTab(a, 1);
+    expect(f.tabs.value.map(tab => tab.id)).toEqual(before);
+    expect(f.open).not.toHaveBeenCalled();
+  });
+
   it("keeps the worktree label only while the tab points to that worktree", () => {
     const f = fixture();
     f.restoreTabs([], "missing");

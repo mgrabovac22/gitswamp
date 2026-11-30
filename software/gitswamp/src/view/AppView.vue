@@ -147,6 +147,7 @@ const {
   restoreTabs,
   selectTab,
   selectAdjacentTab,
+  reorderTab,
   closeTab,
   newTab,
   reopenClosedTab,
@@ -5773,6 +5774,7 @@ function submitCreateTag() {
       :can-reopen-closed-tab="canReopenClosedTab"
       :workspace-view-open="workspaceViewOpen"
       @select-tab="selectRepositoryTab"
+      @reorder-tabs="reorderTab($event.id, $event.toIndex)"
       @close-tab="closeRepositoryTab"
       @close-workspace-view="setHistoryViewMode('graph')"
       @new-tab="!workspaceViewBusy && !lfsBusy && newTab()"
