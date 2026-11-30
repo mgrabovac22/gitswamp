@@ -133,6 +133,21 @@ describe("Commit graph interactions", () => {
     expect(JSON.parse(localStorage.getItem("gitswamp-graph-columns")!).authorEmail).toBe(false);
   });
 
+  it("paints a continuation lane for a parent that is not loaded yet", () => {
+    const partial = graph({
+      commits: [commit(head, "Current commit", [root], ["main"])],
+      hasMore: true,
+    });
+    const paths = partial.wrapper.findAll("[data-commit-graph-lanes] path");
+
+    expect(paths).toHaveLength(1);
+    expect(paths[0].attributes("d")).toMatch(/^M /);
+    expect(paths[0].attributes("d")).not.toMatch(/NaN|Infinity/);
+
+    const complete = graph();
+    expect(complete.wrapper.findAll("[data-commit-graph-lanes] path")).toHaveLength(2);
+  });
+
   it("redraws only the visible SVG window after regaining focus without waiting for a scroll", async () => {
     let frame: FrameRequestCallback | undefined;
     const requestFrame = vi.fn((callback: FrameRequestCallback) => {

@@ -630,6 +630,9 @@ const layoutProps = {
   get hasConflicts() {
     return props.hasConflicts;
   },
+  get hasMore() {
+    return props.hasMore;
+  },
   get stashes() {
     return props.stashes;
   },
@@ -646,10 +649,12 @@ const {
   svgViewport,
   visibleNodes,
   visibleEdges,
+  visibleContinuations,
   stashesAtCommit,
   lx,
   ry,
   ep,
+  continuationPath,
   wcEdge,
   conflictEdge,
   conflictSpineEdge,
@@ -1690,6 +1695,14 @@ onUnmounted(() => {
             :d="ep(edge)"
             :stroke="edge.color"
             stroke-width="2" fill="none" opacity="0.7"
+            stroke-linecap="round" stroke-linejoin="round"
+          />
+          <path
+            v-for="(edge, i) in visibleContinuations"
+            :key="'c' + edge.fromIndex + '-' + edge.toLane + '-' + i"
+            :d="continuationPath(edge)"
+            :stroke="edge.color"
+            stroke-width="2" fill="none" opacity="0.55"
             stroke-linecap="round" stroke-linejoin="round"
           />
           <rect

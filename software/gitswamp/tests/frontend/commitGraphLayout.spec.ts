@@ -57,6 +57,66 @@ describe("Commit graph layout", () => {
     expect(edges.map(graph.ep).join(" ")).not.toMatch(/NaN|Infinity/);
   });
 
+  it("draws a continuation while a parent belongs to a later page", () => {
+    const graph = fixture([commit("tip", ["missing"], ["main"])], { hasMore: true });
+    const tail = graph.graph.value.continuations;
+
+    expect(tail).toHaveLength(1);
+    expect(tail[0]).toMatchObject({ fromIndex: 0, toIndex: 1, fromLane: 0, toLane: 0 });
+    expect(graph.visibleContinuations.value).toEqual(tail);
+
+    const path = graph.continuationPath(tail[0]);
+    expect(path).toMatch(/^M [\d. -]+ [\d. -]+ L /);
+    expect(path).not.toMatch(/NaN|Infinity/);
+    expect(Number(path.trim().split(" ").at(-1))).toBeCloseTo(graph.totalH.value - 2);
+  });
+
+  it("does not draw a continuation once every commit is loaded", () => {
+    const tip = commit("tip", ["missing"], ["main"]);
+    const graph = fixture([tip]);
+
+    expect(graph.graph.value.continuations).toEqual([]);
+    expect(graph.visibleContinuations.value).toEqual([]);
+
+    graph.props.hasMore = true;
+    expect(graph.graph.value.continuations).toHaveLength(1);
+
+    graph.props.commits = [tip, commit("missing")];
+    expect(graph.graph.value.continuations).toEqual([]);
+    expect(graph.graph.value.edges.map(({ fromIndex, toIndex }) => [fromIndex, toIndex])).toEqual([[0, 1]]);
+  });
+
+  it("continues a pending parent while its source is above the visible window", () => {
+    const commits = Array.from({ length: 40 }, (_, i) =>
+      commit(String(i), i === 35 ? ["pending"] : i < 39 ? [String(i + 1)] : []));
+    const graph = fixture(commits, { hasMore: true });
+    graph.scrollTop.value = 30 * graph.rowHeight.value;
+
+    const tails = graph.graph.value.continuations;
+    expect(tails).toHaveLength(1);
+    expect(tails[0].fromIndex).toBe(35);
+    expect(graph.visibleContinuations.value).toEqual(tails);
+
+    const path = graph.continuationPath(tails[0]);
+    const endY = Number(path.trim().split(" ").at(-1));
+    expect(endY).toBeGreaterThan(graph.svgViewport.value.top);
+    expect(endY).toBeLessThanOrEqual(graph.totalH.value);
+    expect(path).not.toMatch(/NaN|Infinity/);
+  });
+
+  it("continues every child lane when several commits share an unloaded parent", () => {
+    const commits = [commit("left", ["missing"]), commit("right", ["missing"]), commit("earlier", [])];
+    const graph = fixture(commits, { hasMore: true });
+
+    const tails = graph.graph.value.continuations;
+    expect(tails.map(({ fromIndex, fromLane, toLane }) => [fromIndex, fromLane, toLane])).toEqual([
+      [0, 0, 0],
+      [1, 1, 0],
+    ]);
+    expect(graph.visibleContinuations.value).toEqual(tails);
+    expect(tails.map(graph.continuationPath).every(path => !/NaN|Infinity/.test(path))).toBe(true);
+  });
+
   it("only shows a scroll window rather than all nodes in a long history", () => {
     const count = 1_000;
     const commits = Array.from({ length: count }, (_, i) => commit(String(i), i + 1 < count ? [String(i + 1)] : []));

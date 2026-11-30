@@ -23,6 +23,7 @@ type CommitGraphProps = {
   currentBranch: string;
   hasWorkingChanges: boolean;
   hasConflicts?: boolean;
+  hasMore?: boolean;
   stashes?: StashInfo[];
   tags?: TagInfo[];
 };
@@ -91,11 +92,12 @@ function reserveParentLaneHints(commit: CommitInfo, lane: number, laneHintsBySha
   return maxAssignedLane;
 }
 
-function buildGraphModel(commits: CommitInfo[]) {
+function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
   if (!commits.length) {
     return {
       nodes: [] as GraphNode[],
       edges: [] as GraphEdge[],
+      continuations: [] as GraphEdge[],
       laneCount: 0,
       branchLanes: new Map<string, number>(),
     };
@@ -136,11 +138,28 @@ function buildGraphModel(commits: CommitInfo[]) {
   }
 
   const edges: GraphEdge[] = [];
+  // A parent that belongs to a later page is not in shaIdx yet. Keep a
+  // dangling continuation for every pending parent/child pair so no branch
+  // floats when several children share an unloaded ancestor.
+  const pending = new Map<string, GraphEdge>();
   commits.forEach((commit, idx) => {
     const fromNode = nodes[idx];
     for (const parentSha of commit.parent_shas) {
       const parentIdx = shaIdx.get(parentSha);
-      if (parentIdx === undefined) continue;
+      if (parentIdx === undefined) {
+        if (!hasMore || !parentSha) continue;
+        const key = idx + ":" + parentSha;
+        if (!pending.has(key)) {
+          pending.set(key, {
+            fromIndex: idx,
+            toIndex: commits.length,
+            fromLane: fromNode.lane,
+            toLane: laneHintsBySha.get(parentSha) ?? fromNode.lane,
+            color: fromNode.color,
+          });
+        }
+        continue;
+      }
 
       edges.push({
         fromIndex: idx,
@@ -155,6 +174,7 @@ function buildGraphModel(commits: CommitInfo[]) {
   return {
     nodes,
     edges,
+    continuations: [...pending.values()].sort((a, b) => a.fromIndex - b.fromIndex),
     laneCount: Math.max(1, maxLane + 1),
     branchLanes: branchLaneMap,
   };
@@ -204,7 +224,7 @@ export function useCommitGraphLayout(
   viewportHeight: Ref<number>,
   laneWidth: Ref<number>,
 ) {
-  const graph = computed(() => buildGraphModel(props.commits));
+  const graph = computed(() => buildGraphModel(props.commits, props.hasMore === true));
 
   function laneX(lane: number): number {
     return lane * laneWidth.value + laneWidth.value / 2 + 4;
@@ -304,6 +324,17 @@ export function useCommitGraphLayout(
   const visibleEdges = computed(() => {
     const { first, last } = visibleRange.value;
     return graph.value.edges.filter(e => {
+      const minIdx = Math.min(e.fromIndex, e.toIndex);
+      const maxIdx = Math.max(e.fromIndex, e.toIndex);
+      return maxIdx >= first - 2 && minIdx <= last + 2;
+    });
+  });
+
+  const visibleContinuations = computed(() => {
+    const { first, last } = visibleRange.value;
+    return graph.value.continuations.filter(e => {
+      // toIndex is a virtual row at the end of the loaded commits, so the tail
+      // stays visible even when its source node scrolls above the window.
       const minIdx = Math.min(e.fromIndex, e.toIndex);
       const maxIdx = Math.max(e.fromIndex, e.toIndex);
       return maxIdx >= first - 2 && minIdx <= last + 2;
@@ -564,7 +595,7 @@ export function useCommitGraphLayout(
     return settleStairPath(routed.path, routed.cursorX, routed.cursorY, x, startY, endY);
   }
 
-  function ep(e: GraphEdge): string {
+  function ep(e: GraphEdge, endY?: number): string {
     const x1 = laneX(e.fromLane);
     const y1 = ry(e.fromIndex);
     const x2 = laneX(e.toLane);
@@ -573,7 +604,8 @@ export function useCommitGraphLayout(
     const fromCommit = props.commits[e.fromIndex];
     const toCommit = props.commits[e.toIndex];
     const sy = y1 + nodeConnectionGap(fromCommit);
-    const ey = y2 - nodeConnectionGap(toCommit);
+    // Continuations have no loaded target commit, so their end is supplied.
+    const ey = endY ?? y2 - nodeConnectionGap(toCommit);
     const excludedIndexes = new Set<number>([e.fromIndex, e.toIndex]);
 
     if (e.fromLane === e.toLane) {
@@ -648,6 +680,14 @@ export function useCommitGraphLayout(
       + ` L ${x2 - d * r} ${turnY}`
       + ` Q ${x2} ${turnY} ${x2} ${turnY + r}`
       + secondVertical;
+  }
+
+  function continuationPath(e: GraphEdge): string {
+    const sy = ry(e.fromIndex) + nodeConnectionGap(props.commits[e.fromIndex]);
+    const viewportBottom = svgViewport.value.top + svgViewport.value.height;
+    // Stop just inside the painted SVG window so the round cap is not clipped.
+    const endY = Math.max(sy + 2, Math.min(totalH.value, viewportBottom) - 2);
+    return ep(e, endY);
   }
 
   function wcEdge(): string {
@@ -776,10 +816,12 @@ export function useCommitGraphLayout(
     svgViewport,
     visibleNodes,
     visibleEdges,
+    visibleContinuations,
     stashesAtCommit,
     lx: laneX,
     ry,
     ep,
+    continuationPath,
     wcEdge,
     conflictEdge,
     conflictSpineEdge,
