@@ -284,6 +284,13 @@ export function useCommitGraphLayout(
     return { first, last };
   });
 
+  const svgViewport = computed(() => {
+    const { first, last } = visibleRange.value;
+    const top = first === 0 ? 0 : Math.min(totalH.value, (first - 1) * rowHeight.value + wcOffset.value);
+    const bottom = Math.min(totalH.value, (last + 2) * rowHeight.value + wcOffset.value);
+    return { top, height: Math.max(1, bottom - top) };
+  });
+
   const visibleNodes = computed(() => {
     const { first, last } = visibleRange.value;
     const nodes = graph.value.nodes;
@@ -766,6 +773,7 @@ export function useCommitGraphLayout(
     graphWidth,
     wcOffset,
     totalH,
+    svgViewport,
     visibleNodes,
     visibleEdges,
     stashesAtCommit,

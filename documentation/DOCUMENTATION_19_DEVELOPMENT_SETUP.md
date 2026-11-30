@@ -365,7 +365,7 @@ npm run test:typecheck
 npm run test:coverage
 ```
 
-The frontend report is written to `coverage/index.html`. It covers the Vue and TypeScript sources exercised by Vitest and includes untested source files in the total. The existing Node and browser suites are not included in that coverage number. To check the 80% target for the full frontend, set `GITSWAMP_COVERAGE_GLOBAL=1` before running `npm run test:coverage`.
+The frontend report is written to `coverage/index.html`. It includes all Vue and TypeScript implementation files, even those not exercised by Vitest. The existing Node and browser suites are not included in that coverage number. The coverage check requires at least 50% of frontend lines overall and 80% of lines and branches for the core files listed in `vitest.config.mts`. To check the stricter 80% overall line-coverage target locally, set `GITSWAMP_COVERAGE_GLOBAL=1` before running `npm run test:coverage`.
 
 Run the backend checks from `software/gitswamp/src-tauri` with Git and Git LFS on `PATH`:
 

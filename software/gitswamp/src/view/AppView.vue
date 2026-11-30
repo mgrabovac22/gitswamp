@@ -2255,7 +2255,7 @@ function restartAutoFetchTimer(): void {
     return;
   }
 
-  autoFetchTimerId.value = globalThis.setInterval(() => {
+  autoFetchTimerId.value = window.setInterval(() => {
     void runBackgroundAutoFetch();
   }, intervalMinutes * 60 * 1000);
 }
@@ -2493,7 +2493,7 @@ function restartBackgroundMaintenanceTimer(): void {
     return;
   }
 
-  backgroundMaintenanceTimerId.value = globalThis.setInterval(() => {
+  backgroundMaintenanceTimerId.value = window.setInterval(() => {
     void runBackgroundMaintenance("timer");
   }, settings.intervalMinutes * 60 * 1000);
 }
@@ -4630,9 +4630,9 @@ async function handleClone(
     setTimeout(() => {
       toast.remove(progressToastId);
     }, 1100);
+    done?.(true);
     showCloneDialog.value = false;
     await openRepo(clonedPath);
-    done?.(true);
     toast.success("Repository cloned successfully");
     void suggestClonedWorkflow(clonedPath);
   } catch (e) {

@@ -100,6 +100,9 @@ const searchInput = ref("");
 const scrollContainer = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(600);
+const svgPaintVersion = ref(0);
+let viewportObserver: ResizeObserver | null = null;
+let repaintFrame: number | null = null;
 const hoveredRefRow = ref<number | null>(null);
 const hoveredStashRow = ref<number | null>(null);
 const graphLaneWidth = ref(20);
@@ -270,21 +273,31 @@ function schedulePersistGraphScrollTop(value: number) {
   }, 120);
 }
 
-function restoreGraphScrollTop(value: number) {
-  if (!scrollContainer.value) {
-    pendingRepoScrollTop.value = value;
-    return;
-  }
+function syncGraphViewport() {
+  const el = scrollContainer.value;
+  if (!el || el.clientHeight <= 0) return;
 
-  const maxScrollTop = Math.max(0, scrollContainer.value.scrollHeight - scrollContainer.value.clientHeight);
-  const clamped = Math.min(Math.max(0, value), maxScrollTop);
-  scrollContainer.value.scrollTop = clamped;
-  scrollTop.value = clamped;
-  pendingRepoScrollTop.value = null;
+  viewportHeight.value = el.clientHeight;
+  if (pendingRepoScrollTop.value !== null) {
+    const maxScrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.min(Math.max(0, pendingRepoScrollTop.value), maxScrollTop);
+    pendingRepoScrollTop.value = null;
+  }
+  scrollTop.value = el.scrollTop;
 }
 
 function queueRepoScrollRestore() {
   pendingRepoScrollTop.value = readSavedGraphScrollTop();
+}
+
+function scheduleGraphRepaint() {
+  if (document.hidden || repaintFrame !== null) return;
+  repaintFrame = requestAnimationFrame(() => {
+    repaintFrame = null;
+    if (document.hidden || !scrollContainer.value) return;
+    syncGraphViewport();
+    if (showGraphColumn.value) svgPaintVersion.value++;
+  });
 }
 
 function normalizeBranchName(name: string): string {
@@ -630,6 +643,7 @@ const {
   graphWidth,
   wcOffset,
   totalH,
+  svgViewport,
   visibleNodes,
   visibleEdges,
   stashesAtCommit,
@@ -663,8 +677,8 @@ function clearSearch() {
 
 function onScroll(e: Event) {
   const el = e.target as HTMLElement;
-  scrollTop.value = el.scrollTop;
-  viewportHeight.value = el.clientHeight;
+  if (el.clientHeight <= 0) return;
+  syncGraphViewport();
   schedulePersistGraphScrollTop(el.scrollTop);
   if (props.hasMore && el.scrollTop + el.clientHeight >= el.scrollHeight - 200) {
     emit("loadMore");
@@ -1382,9 +1396,7 @@ watch(() => props.searchResults, (results) => {
 
 watch(() => activeCommits.value.length, () => {
   if (pendingRepoScrollTop.value !== null) {
-    void nextTick(() => {
-      restoreGraphScrollTop(pendingRepoScrollTop.value ?? 0);
-    });
+    void nextTick(syncGraphViewport);
   }
 
   if (!pendingSearchSha.value) return;
@@ -1395,10 +1407,14 @@ watch(() => activeCommits.value.length, () => {
 
 watch(() => props.repoPath, () => {
   queueRepoScrollRestore();
-  void nextTick(() => {
-    restoreGraphScrollTop(pendingRepoScrollTop.value ?? 0);
-  });
+  void nextTick(syncGraphViewport);
 }, { immediate: true });
+
+watch(scrollContainer, (el, previous) => {
+  if (previous) viewportObserver?.unobserve(previous);
+  if (el) viewportObserver?.observe(el);
+  syncGraphViewport();
+}, { flush: "post" });
 
 watch(graphColumnVisibility, (value) => {
   try {
@@ -1475,14 +1491,21 @@ onMounted(() => {
   globalThis.addEventListener("gitswamp-focus-head-commit", onFocusHeadCommit as EventListener);
   globalThis.addEventListener("gitswamp-exit-graph-isolation", onExitGraphIsolation as EventListener);
   globalThis.addEventListener("resize", updateCompactWorkingLabel);
+  window.addEventListener("focus", scheduleGraphRepaint);
+  document.addEventListener("visibilitychange", scheduleGraphRepaint);
+  if (typeof ResizeObserver !== "undefined") {
+    viewportObserver = new ResizeObserver(syncGraphViewport);
+    if (scrollContainer.value) viewportObserver.observe(scrollContainer.value);
+  }
   updateCompactWorkingLabel();
   broadcastIsolationState();
-  if (scrollContainer.value) {
-    viewportHeight.value = scrollContainer.value.clientHeight;
-    restoreGraphScrollTop(pendingRepoScrollTop.value ?? 0);
-  }
+  syncGraphViewport();
 });
 onUnmounted(() => {
+  viewportObserver?.disconnect();
+  if (repaintFrame !== null) cancelAnimationFrame(repaintFrame);
+  window.removeEventListener("focus", scheduleGraphRepaint);
+  document.removeEventListener("visibilitychange", scheduleGraphRepaint);
   if (scrollPersistTimer) {
     clearTimeout(scrollPersistTimer);
     scrollPersistTimer = null;
@@ -1637,9 +1660,11 @@ onUnmounted(() => {
       <div class="relative" :style="{ height: totalH + 'px' }">
         <svg
           v-if="showGraphColumn"
-          class="absolute top-0"
-          style="pointer-events: none;"
-          :style="{ left: graphBranchWidth + 'px', width: graphWidth + 'px', height: totalH + 'px' }"
+          :key="svgPaintVersion"
+          data-commit-graph-lanes
+          class="absolute pointer-events-none"
+          :style="{ left: graphBranchWidth + 'px', top: svgViewport.top + 'px', width: graphWidth + 'px', height: svgViewport.height + 'px' }"
+          :viewBox="`0 ${svgViewport.top} ${graphWidth} ${svgViewport.height}`"
         >
           <path
             v-if="hasWorkingChanges && graph.nodes.length > 0"

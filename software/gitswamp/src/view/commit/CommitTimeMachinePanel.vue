@@ -439,7 +439,7 @@ function stopAutoplay() {
 
 function startAutoplay() {
   clearAutoplayTimer();
-  autoplayTimer = globalThis.setInterval(() => {
+  autoplayTimer = window.setInterval(() => {
     advanceAutoplayFrame();
   }, 1200);
 }
@@ -447,7 +447,7 @@ function startAutoplay() {
 function scheduleSnapshotLoad() {
   clearSnapshotScheduleTimer();
   const delay = autoPlay.value ? 220 : 60;
-  snapshotScheduleTimer = globalThis.setTimeout(() => {
+  snapshotScheduleTimer = window.setTimeout(() => {
     void loadSnapshotData();
   }, delay);
 }

@@ -671,6 +671,48 @@ fn local_clone_preserves_files_and_respects_explicit_destination() {
 }
 
 #[test]
+fn clone_with_trailing_slash_uses_the_repo_name_inside_a_nonempty_parent() {
+    let repo = Repo::seeded();
+    let destination = tempfile::tempdir().unwrap();
+    let parent = destination.path();
+    fs::write(parent.join("keep.txt"), "keep me").unwrap();
+    let source = std::path::PathBuf::from(repo.path());
+    let url = url::Url::from_directory_path(&source).unwrap();
+    assert!(url.as_str().ends_with('/'));
+    let mut first_event = None;
+    let path = GitService::clone_repo_with_progress(
+        url.as_str(),
+        parent.to_str().unwrap(),
+        false,
+        None,
+        None,
+        |event| {
+            if first_event.is_none() {
+                first_event = Some(event);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(std::path::Path::new(&path), parent.join(source.file_name().unwrap()));
+    assert_eq!(fs::read_to_string(parent.join("keep.txt")).unwrap(), "keep me");
+    assert_eq!(first_event.unwrap().url, url.as_str());
+    assert!(std::path::Path::new(&path).join("note.txt").is_file());
+}
+
+#[test]
+fn clone_without_a_repository_path_reports_the_input_error_before_progress() {
+    let result = GitService::clone_repo_with_progress(
+        "https://github.com/",
+        "unused",
+        false,
+        None,
+        None,
+        |_| panic!("started clone without a repository name"),
+    );
+    assert!(result.unwrap_err().contains("repository folder from the clone URL"));
+}
+
+#[test]
 fn clone_rejects_an_invalid_destination_name_before_starting_progress() {
     let repo = Repo::seeded();
     let destination = tempfile::tempdir().unwrap();

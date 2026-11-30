@@ -31,7 +31,7 @@ function graph(overrides: Partial<InstanceType<typeof CommitGraph>["$props"]> = 
 }
 
 enableAutoUnmount(afterEach);
-afterEach(() => { localStorage.clear(); vi.useRealTimers(); });
+afterEach(() => { localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe("Commit graph interactions", () => {
   it("selects a commit and preserves additive clicks for multi-selection", async () => {
@@ -131,5 +131,44 @@ describe("Commit graph interactions", () => {
     await reset.trigger("click");
     expect(JSON.parse(localStorage.getItem("gitswamp-graph-columns")!).message).toBe(true);
     expect(JSON.parse(localStorage.getItem("gitswamp-graph-columns")!).authorEmail).toBe(false);
+  });
+
+  it("redraws only the visible SVG window after regaining focus without waiting for a scroll", async () => {
+    let frame: FrameRequestCallback | undefined;
+    const requestFrame = vi.fn((callback: FrameRequestCallback) => {
+      frame = callback;
+      return 1;
+    });
+    vi.stubGlobal("requestAnimationFrame", requestFrame);
+    const history = Array.from({ length: 1600 }, (_, index) => {
+      const sha = (index + 1).toString(16).padStart(40, "0");
+      const parent = (index + 2).toString(16).padStart(40, "0");
+      return commit(sha, `Commit ${index}`, index < 1599 ? [parent] : [], index === 0 ? ["main"] : []);
+    });
+    const { wrapper } = graph({ commits: history, headSha: history[0].sha, hasMore: true });
+    const scroller = wrapper.get(".commit-scroll").element as HTMLElement;
+    let height = 420;
+    Object.defineProperties(scroller, { clientHeight: { get: () => height }, scrollHeight: { value: 60_000 } });
+    await nextTick();
+    const lanes = () => wrapper.get("[data-commit-graph-lanes]").element;
+    expect(Number(lanes().getAttribute("viewBox")!.split(" ")[3])).toBeLessThan(2000);
+    const before = lanes();
+
+    scroller.scrollTop = 12_000;
+    height = 740;
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(requestFrame).toHaveBeenCalledTimes(1);
+    frame?.(0);
+    await nextTick();
+
+    expect(lanes()).not.toBe(before);
+    const [, svgTop, , svgHeight] = lanes().getAttribute("viewBox")!.split(" ").map(Number);
+    expect(svgTop).toBeGreaterThan(10_000);
+    expect(svgTop).toBeLessThan(scroller.scrollTop);
+    expect(svgTop + svgHeight).toBeGreaterThanOrEqual(scroller.scrollTop + height);
+    expect(svgHeight).toBeLessThan(2000);
+    expect(scroller.scrollTop).toBe(12_000);
+    expect(wrapper.emitted("loadMore")).toBeUndefined();
   });
 });

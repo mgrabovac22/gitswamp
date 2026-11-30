@@ -33,7 +33,7 @@ export default defineConfig({
         ? ["text-summary", "json-summary"]
         : ["text-summary", "html", "json-summary"],
       thresholds: {
-        ...(process.env.GITSWAMP_COVERAGE_GLOBAL === "1" ? { lines: 80 } : {}),
+        lines: process.env.GITSWAMP_COVERAGE_GLOBAL === "1" ? 80 : 50,
         ...Object.fromEntries(core.map(file => [file, { lines: 80, branches: 80 }])),
       },
     },

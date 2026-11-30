@@ -481,7 +481,7 @@ async function browsePath() {
 }
 
 async function onClone() {
-  if (!cloneUrl.value.trim() || !clonePath.value.trim()) return;
+  if (cloning.value || !cloneUrl.value.trim() || !clonePath.value.trim()) return;
   cloning.value = true;
   cloneError.value = null;
   const customFolderName = cloneFolderName.value.trim() || null;
@@ -493,7 +493,12 @@ async function onClone() {
     customFolderName,
     (ok: boolean, error?: string) => {
       cloning.value = false;
-      if (!ok) {
+      if (ok) {
+        cloneUrl.value = "";
+        cloneFolderName.value = "";
+        bitbucketSshUrl.value = "";
+        bitbucketSelectedRepo.value = null;
+      } else {
         cloneError.value = error || "Clone failed.";
       }
     }

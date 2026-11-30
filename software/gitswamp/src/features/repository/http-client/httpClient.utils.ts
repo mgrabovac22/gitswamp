@@ -490,12 +490,13 @@ export function parseCurlCommand(input: string): ParsedCurl | null {
   if (!/^curl\b/.test(normalized)) return null;
 
   const tokens = tokenizeShell(normalized);
+  if (tokens[0] !== "curl") return null;
   let method = "";
   let url = "";
   const headers: HttpKeyValue[] = [];
   let body = "";
 
-  for (let index = 0; index < tokens.length; index += 1) {
+  for (let index = 1; index < tokens.length; index += 1) {
     const token = tokens[index];
     const next = tokens[index + 1];
 

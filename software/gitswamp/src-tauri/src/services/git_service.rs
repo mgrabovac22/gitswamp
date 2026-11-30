@@ -26,6 +26,28 @@ use crate::services::stash_service::{StashService, PULL_SAFETY_STASH_PREFIX};
 
 pub struct GitService;
 
+fn clone_folder_from_path(path: &str) -> Option<&str> {
+    let name = path
+        .trim_end_matches(['/', '\\'])
+        .rsplit(['/', '\\'])
+        .next()?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (!name.is_empty()).then_some(name)
+}
+
+fn default_clone_folder(source: &str) -> Option<String> {
+    if source.contains("://") {
+        let url = url::Url::parse(source).ok()?;
+        return clone_folder_from_path(url.path()).map(str::to_owned);
+    }
+
+    let path = source
+        .rsplit_once(':')
+        .filter(|(prefix, _)| !prefix.is_empty() && !prefix.contains(['/', '\\']))
+        .map_or(source, |(_, path)| path);
+    clone_folder_from_path(path).map(str::to_owned)
+}
+
 #[derive(Debug, serde::Serialize)]
 pub struct CommitOperationResult {
     pub message: &'static str,
@@ -2206,21 +2228,28 @@ impl GitService {
     where
         F: FnMut(CloneProgressUpdate),
     {
-        let repo_name = url
-            .split('/')
-            .last()
-            .unwrap_or("repo")
-            .trim_end_matches(".git");
-
+        let url = url.trim();
+        if url.is_empty() {
+            return Err("Enter a repository URL or path to clone.".to_string());
+        }
+        let default_folder;
         let selected_name = folder_name
             .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .unwrap_or(repo_name);
+            .filter(|name| !name.is_empty());
+        let selected_name = match selected_name {
+            Some(name) => name,
+            None => {
+                default_folder = default_clone_folder(url).ok_or_else(|| {
+                    "Could not determine a repository folder from the clone URL. Enter a repository URL or specify a folder name.".to_string()
+                })?;
+                &default_folder
+            }
+        };
 
         if selected_name.contains('/') || selected_name.contains('\\') {
             return Err("Folder name cannot contain path separators.".to_string());
         }
-        if selected_name == "." || selected_name == ".." {
+        if Path::new(selected_name).file_name() != Some(std::ffi::OsStr::new(selected_name)) {
             return Err("Folder name is invalid.".to_string());
         }
 
@@ -3426,6 +3455,25 @@ impl GitService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_clone_folder_handles_url_and_path_syntax() {
+        for (source, expected) in [
+            ("https://github.com/owner/project/", Some("project")),
+            ("https://git.example/owner/project.git///?x=42", Some("project")),
+            ("https://dev.azure.com/org/team/_git/repo", Some("repo")),
+            ("https://github.com/", None),
+            ("ssh://git@git.example/owner/project.git/", Some("project")),
+            ("git@git.example:project.git", Some("project")),
+            ("git@git.example:/owner/project/", Some("project")),
+            ("git@[::1]:project.git", Some("project")),
+            ("/home/dev/local.git/", Some("local")),
+            (r"C:\repos\project.git\", Some("project")),
+            (r"\\host\repos\project\", Some("project")),
+        ] {
+            assert_eq!(default_clone_folder(source).as_deref(), expected, "{source}");
+        }
+    }
 
     fn unique_temp_repo_path(label: &str) -> PathBuf {
         let stamp = SystemTime::now()
