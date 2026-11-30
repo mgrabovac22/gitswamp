@@ -1262,7 +1262,7 @@ function onFocusSelectedCommitShortcut() {
 
 function isEditableTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
-  if (!element) return false;
+  if (!element || typeof element.tagName !== "string") return false;
   const tag = element.tagName.toLowerCase();
   return element.isContentEditable || tag === "input" || tag === "textarea" || tag === "select" || tag === "option";
 }
@@ -1307,6 +1307,70 @@ async function jumpToEndStep() {
   }
 }
 
+let branchSeekToken = 0;
+
+function scrollCommitIndexIntoView(idx: number, sha: string) {
+  const el = document.getElementById(`commit-row-${sha}`);
+  if (el && scrollContainer.value) {
+    const top = el.getBoundingClientRect().top - scrollContainer.value.getBoundingClientRect().top + scrollContainer.value.scrollTop;
+    const desired = Math.max(0, top - scrollContainer.value.clientHeight / 2);
+    scrollContainer.value.scrollTo({ top: desired, behavior: "smooth" });
+    return;
+  }
+
+  if (scrollContainer.value) {
+    const wc = scrollContainer.value;
+    const desired = Math.max(0, (idx * rowHeight.value) - (wc.clientHeight / 2));
+    wc.scrollTo({ top: desired, behavior: "smooth" });
+  }
+}
+
+async function seekBranchSelection(sha: string, direction: "down" | "up") {
+  if (direction !== "down" || !props.hasMore) return;
+  const token = ++branchSeekToken;
+  const before = props.commits.length;
+  emit("loadMore");
+  const grew = await waitForCommitGrowth(before);
+  if (token !== branchSeekToken || !grew) return;
+  await nextTick();
+  if (token !== branchSeekToken || props.selected?.sha !== sha) return;
+  const idx = props.commits.findIndex((commit) => commit.sha === sha);
+  if (idx < 0) return;
+  const nextIdx = moveGraphSelectionByBranch(idx, "down");
+  if (nextIdx === null) return;
+  const target = props.commits[nextIdx];
+  if (!target) return;
+  emit("select", { commit: target, additive: false });
+  nextTick(() => scrollCommitIndexIntoView(nextIdx, target.sha));
+}
+
+function moveGraphSelectionByBranch(idx: number, direction: "up" | "down"): number | null {
+  const node = graph.value.nodes[idx];
+  if (!node) return null;
+
+  if (direction === "down") {
+    // Follow the visual branch downward (to older commits/parents) on the same lane.
+    const edges = graph.value.edges
+      .filter((edge) => edge.fromIndex === idx && edge.toLane === node.lane)
+      .sort((a, b) => {
+        const aSame = a.fromLane === node.lane ? 0 : 1;
+        const bSame = b.fromLane === node.lane ? 0 : 1;
+        return aSame - bSame || a.toIndex - b.toIndex;
+      });
+    return edges[0]?.toIndex ?? null;
+  }
+
+  // Follow the visual branch upward (to newer commits/children) on the same lane.
+  const edges = graph.value.edges
+    .filter((edge) => edge.toIndex === idx && edge.toLane === node.lane)
+    .sort((a, b) => {
+      const aSame = a.fromLane === node.lane ? 0 : 1;
+      const bSame = b.fromLane === node.lane ? 0 : 1;
+      return aSame - bSame || b.fromIndex - a.fromIndex;
+    });
+  return edges[0]?.fromIndex ?? null;
+}
+
 function handleGraphSelectionArrowKey(event: KeyboardEvent): boolean {
   if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
     return false;
@@ -1319,11 +1383,19 @@ function handleGraphSelectionArrowKey(event: KeyboardEvent): boolean {
 
   event.preventDefault();
 
+  const direction = event.key === "ArrowDown" ? "down" : "up";
   const currentSha = props.selected?.sha || null;
   let idx = commits.findIndex((commit) => commit.sha === currentSha);
   if (idx === -1) {
-    idx = event.key === "ArrowDown" ? 0 : commits.length - 1;
-  } else if (event.key === "ArrowDown") {
+    idx = direction === "down" ? 0 : commits.length - 1;
+  } else if (event.ctrlKey || event.metaKey) {
+    const branchIdx = moveGraphSelectionByBranch(idx, direction);
+    if (branchIdx === null) {
+      void seekBranchSelection(commits[idx].sha, direction);
+      return true;
+    }
+    idx = branchIdx;
+  } else if (direction === "down") {
     idx = Math.min(commits.length - 1, idx + 1);
   } else {
     idx = Math.max(0, idx - 1);
@@ -1336,21 +1408,7 @@ function handleGraphSelectionArrowKey(event: KeyboardEvent): boolean {
 
   emit("select", { commit: target, additive: false });
 
-  nextTick(() => {
-    const el = document.getElementById(`commit-row-${target.sha}`);
-    if (el && scrollContainer.value) {
-      const top = el.getBoundingClientRect().top - scrollContainer.value.getBoundingClientRect().top + scrollContainer.value.scrollTop;
-      const desired = Math.max(0, top - scrollContainer.value.clientHeight / 2);
-      scrollContainer.value.scrollTo({ top: desired, behavior: "smooth" });
-      return;
-    }
-
-    if (scrollContainer.value) {
-      const wc = scrollContainer.value;
-      const desired = Math.max(0, (idx * rowHeight.value) - (wc.clientHeight / 2));
-      wc.scrollTo({ top: desired, behavior: "smooth" });
-    }
-  });
+  nextTick(() => scrollCommitIndexIntoView(idx, target.sha));
 
   return true;
 }

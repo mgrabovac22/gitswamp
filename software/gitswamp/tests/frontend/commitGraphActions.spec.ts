@@ -44,6 +44,47 @@ describe("Commit graph interactions", () => {
     expect(ui.row(root).classes()).toContain("selected-commit-row--multi");
   });
 
+  it("loads more commits when Ctrl+Arrow follows a branch past the loaded page", async () => {
+    const a = commit("a".repeat(40), "A", ["b".repeat(40)], ["main"]);
+    const b = commit("b".repeat(40), "B", ["c".repeat(40)]);
+    const c = commit("c".repeat(40), "C", []);
+    const { wrapper } = graph({ commits: [a, b], selected: b, hasMore: true });
+    wrapper.vm.$emit = wrapper.vm.$emit; // no-op, keep TS happy in IDE-less env
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, ctrlKey: true }));
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(wrapper.emitted("loadMore")?.length ?? 0).toBeGreaterThan(0);
+
+    await wrapper.setProps({ commits: [a, b, c], hasMore: false });
+    await new Promise((resolve) => setTimeout(resolve, 220));
+    await nextTick();
+
+    expect(wrapper.emitted("select")?.at(-1)).toEqual([{ commit: c, additive: false }]);
+  });
+
+  it("follows branch edges with Ctrl+Arrow instead of the next row", async () => {
+    const a = commit("a".repeat(40), "A", ["b".repeat(40), "c".repeat(40)], ["main"]);
+    const b = commit("b".repeat(40), "B", ["d".repeat(40)]);
+    const c = commit("c".repeat(40), "C", ["d".repeat(40)], ["feature"]);
+    const d = commit("d".repeat(40), "D", []);
+    const { wrapper } = graph({ commits: [a, b, c, d], selected: a });
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, ctrlKey: true }));
+    await nextTick();
+    expect(wrapper.emitted("select")?.at(-1)).toEqual([{ commit: b, additive: false }]);
+
+    await wrapper.setProps({ selected: b });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, ctrlKey: true }));
+    await nextTick();
+    expect(wrapper.emitted("select")?.at(-1)).toEqual([{ commit: d, additive: false }]);
+
+    await wrapper.setProps({ selected: c });
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, ctrlKey: true }));
+    await nextTick();
+    expect(wrapper.emitted("select")?.at(-1)).toEqual([{ commit: a, additive: false }]);
+  });
+
   it("debounces searches and forwards only the trimmed latest query", async () => {
     vi.useFakeTimers();
     const { wrapper } = graph();
