@@ -42,6 +42,10 @@ import {
   storeAllowEmptyCommit,
 } from "@/shared/config/emptyCommitPreferences";
 import {
+  getStoredGithubAvatarsEnabled,
+  storeGithubAvatarsEnabled,
+} from "@/shared/config/githubAvatarPreferences";
+import {
   BACKGROUND_MAINTENANCE_EVENT,
   DEFAULT_BACKGROUND_MAINTENANCE_SETTINGS,
   getStoredBackgroundMaintenanceSettings,
@@ -245,6 +249,8 @@ const generalFontSizePx = ref(18);
 const compactMode = ref(false);
 const dummyMode = ref(false);
 const showAvatars = ref(true);
+const githubAvatarsEnabled = ref(getStoredGithubAvatarsEnabled());
+watch(githubAvatarsEnabled, storeGithubAvatarsEnabled);
 const restoreSession = ref(true);
 const reducedMotion = ref(false);
 const wrapDiffLines = ref(false);
@@ -3127,6 +3133,16 @@ watch(activePlatform, () => {
                   </div>
                   <button @click="showAvatars = !showAvatars" class="relative w-10 h-5 rounded-full transition-colors" :class="showAvatars ? 'bg-[var(--primary)]' : 'bg-[var(--muted)]'">
                     <div class="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all" :class="showAvatars ? 'left-[calc(100%-1.125rem)]' : 'left-0.5'" />
+                  </button>
+                </div>
+
+                <div class="flex items-center justify-between py-2">
+                  <div>
+                    <div data-option="github-avatars" class="text-xs font-medium text-[var(--foreground)]">Use GitHub Profile Pictures</div>
+                    <p class="text-[10px] text-[var(--muted-foreground)] mt-0.5">Show real GitHub avatars for commit authors using their email</p>
+                  </div>
+                  <button @click="githubAvatarsEnabled = !githubAvatarsEnabled" class="relative w-10 h-5 rounded-full transition-colors" :class="githubAvatarsEnabled ? 'bg-[var(--primary)]' : 'bg-[var(--muted)]'">
+                    <div class="absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-all" :class="githubAvatarsEnabled ? 'left-[calc(100%-1.125rem)]' : 'left-0.5'" />
                   </button>
                 </div>
 

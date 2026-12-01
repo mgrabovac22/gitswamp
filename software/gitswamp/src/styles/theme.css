@@ -3075,6 +3075,15 @@ html.light .shadow-2xl {
     display: none !important;
   }
 
+  .commit-avatar-photo {
+    clip-path: circle(50%);
+    -webkit-clip-path: circle(50%);
+  }
+
+  html.hide-avatars .commit-avatar-photo {
+    display: none !important;
+  }
+
   html.hide-avatars .commit-avatar-ring {
     display: none !important;
   }

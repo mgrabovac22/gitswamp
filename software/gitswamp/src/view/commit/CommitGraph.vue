@@ -19,9 +19,12 @@ import {
 import { useCommitGraphLayout, type DisplayRef, type MergedRef } from "./graph/useCommitGraphLayout";
 import { useCompactRowHeight } from "./graph/useCompactRowHeight";
 import { useThemeMode } from "./graph/useThemeMode";
+import { useGithubAvatars } from "@/app/preferences/useGithubAvatars";
+import { githubAvatarUrl } from "@/shared/config/githubAvatarPreferences";
 
 const { rowHeight } = useCompactRowHeight();
 const { svgBgOuter, svgBgInner } = useThemeMode();
+const githubAvatarsEnabled = useGithubAvatars();
 
 const props = defineProps<{
   workflowLabel?: string;
@@ -558,7 +561,7 @@ function navigateSearch(direction: -1 | 1) {
   focusSearchResultAt(searchNavIndex.value + direction);
 }
 
-function avatarSvg(name: string, cx: number, cy: number, r: number, branchColor: string): string {
+function avatarSvg(name: string, email: string, cx: number, cy: number, r: number, branchColor: string): string {
   return buildAvatarSvg(
     name,
     cx,
@@ -569,6 +572,7 @@ function avatarSvg(name: string, cx: number, cy: number, r: number, branchColor:
       svgBgOuter: svgBgOuter.value,
       svgBgInner: svgBgInner.value,
       colors: GRAPH_COLORS,
+      photoUrl: githubAvatarsEnabled.value ? githubAvatarUrl(email) : null,
     },
   );
 }
@@ -1786,7 +1790,7 @@ onUnmounted(() => {
           <g
             v-for="item in visibleNodes"
             :key="'n' + item.node.commit.sha"
-            v-html="isMergeCommit(item.node.commit) ? mergeDotSvg(lx(item.node.lane), ry(item.idx), item.node.color, item.idx) : avatarSvg(item.node.commit.author_name, lx(item.node.lane), ry(item.idx), NODE_RADIUS, item.node.color)"
+            v-html="isMergeCommit(item.node.commit) ? mergeDotSvg(lx(item.node.lane), ry(item.idx), item.node.color, item.idx) : avatarSvg(item.node.commit.author_name, item.node.commit.author_email, lx(item.node.lane), ry(item.idx), NODE_RADIUS, item.node.color)"
             class="node-pop"
           />
 
@@ -2020,7 +2024,7 @@ onUnmounted(() => {
           </div>
 
           <div v-if="showAuthorColumn" class="flex-shrink-0 flex items-center gap-1 px-1" :style="{ width: AUTHOR_COL + 'px' }">
-            <svg class="flex-shrink-0" :width="14" :height="14" viewBox="0 0 14 14" v-html="avatarSvg(item.node.commit.author_name, 7, 7, 6, item.node.color)" />
+            <svg class="flex-shrink-0" :width="14" :height="14" viewBox="0 0 14 14" v-html="avatarSvg(item.node.commit.author_name, item.node.commit.author_email, 7, 7, 6, item.node.color)" />
             <span class="text-[10px] text-[var(--muted-foreground)] truncate">{{ item.node.commit.author_name }}</span>
           </div>
 

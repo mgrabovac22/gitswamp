@@ -45,6 +45,7 @@ const settings = [
     ["compact", "Compact Mode", "density spacing layout"],
     ["dummy", "Dummy Mode", "simplified beginner help"],
     ["avatars", "Show Avatars", "profile pictures authors icons"],
+    ["github-avatars", "Use GitHub Profile Pictures", "github avatars profile pictures commits authors email photo"],
     ["restore", "Restore Session on Start", "remember reopen startup tabs repository"],
     ["motion", "Reduced Motion", "accessibility movement animation effects"],
     ["wrap", "Wrap Long Diff Lines", "wordwrap horizontal scroll prelom redaka"],

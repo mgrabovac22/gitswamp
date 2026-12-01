@@ -4,6 +4,7 @@ interface AvatarSvgOptions {
   svgBgOuter: string;
   svgBgInner: string;
   colors: readonly string[];
+  photoUrl?: string | null;
 }
 
 interface MergeDotOptions {
@@ -21,6 +22,14 @@ export function nameHash(name: string): number {
 
 export function avatarColor(name: string, colors: readonly string[]): string {
   return colors[nameHash(name) % colors.length];
+}
+
+function escapeSvgAttribute(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 export function avatarSvg(
@@ -56,9 +65,16 @@ export function avatarSvg(
     }
   }
 
+  const photo = options.photoUrl
+    ? '<image class="commit-avatar-photo" href="' + escapeSvgAttribute(options.photoUrl) + '"'
+      + ' x="' + (cx - r) + '" y="' + (cy - r) + '" width="' + (r * 2) + '" height="' + (r * 2) + '"'
+      + ' preserveAspectRatio="xMidYMid slice"/>'
+    : "";
+
   return '<g class="commit-avatar" style="--avatar-color:' + c + '"><circle class="commit-avatar-outer" cx="' + cx + '" cy="' + cy + '" r="' + (r + 2) + '" fill="' + svgBgOuter + '"/>'
     + '<circle class="commit-avatar-inner" cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + svgBgInner + '"/>'
     + '<g class="commit-avatar-pattern">' + cells + '</g>'
+    + photo
     + '<circle class="commit-avatar-ring" cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="none" stroke="' + branchColor + '" stroke-width="1.5" opacity="0.8"/></g>';
 }
 
