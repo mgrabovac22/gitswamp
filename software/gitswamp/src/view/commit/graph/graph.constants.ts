@@ -3,6 +3,7 @@ export const ROW_HEIGHT_NORMAL = 28;
 export const ROW_HEIGHT_COMPACT = 22;
 export const NODE_RADIUS = 10;
 export const BRANCH_COL = 140;
+export const GRAPH_VIEWPORT_MAX_WIDTH = 252;
 export const AUTHOR_COL = 140;
 export const SHA_COL = 75;
 export const OVERSCAN = 15;

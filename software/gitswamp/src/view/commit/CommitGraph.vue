@@ -110,6 +110,7 @@ const hoveredRefRow = ref<number | null>(null);
 const hoveredStashRow = ref<number | null>(null);
 const graphLaneWidth = ref(20);
 const graphBranchWidth = ref(BRANCH_COL);
+const graphPanX = ref(0);
 
 const ctxVisible = ref(false);
 const ctxX = ref(0);
@@ -648,6 +649,8 @@ const layoutProps = {
 const {
   graph,
   graphWidth,
+  graphViewportWidth,
+  graphOverflowWidth,
   wcOffset,
   totalH,
   svgViewport,
@@ -668,6 +671,32 @@ const {
   topDisplayRef,
   extraDisplayRefCount,
 } = useCommitGraphLayout(layoutProps, rowHeight, scrollTop, viewportHeight, graphLaneWidth);
+
+const graphHasOverflow = computed(() => graphOverflowWidth.value > 0);
+const graphCanPanLeft = computed(() => graphPanX.value > 0);
+const graphCanPanRight = computed(() => graphPanX.value < graphOverflowWidth.value);
+
+function panGraphBy(delta: number) {
+  if (graphOverflowWidth.value <= 0) return;
+  graphPanX.value = Math.min(graphOverflowWidth.value, Math.max(0, graphPanX.value + delta));
+}
+
+function onGraphWheel(event: WheelEvent) {
+  if (graphOverflowWidth.value <= 0 || event.ctrlKey) return;
+  const delta = event.shiftKey ? (event.deltaY || event.deltaX) : event.deltaX;
+  if (!delta) return;
+  event.preventDefault();
+  event.stopPropagation();
+  panGraphBy(delta);
+}
+
+watch(graphOverflowWidth, (overflow) => {
+  if (overflow <= 0) {
+    graphPanX.value = 0;
+  } else if (graphPanX.value > overflow) {
+    graphPanX.value = overflow;
+  }
+});
 
 let st: ReturnType<typeof setTimeout> | null = null;
 function onSearch() {
@@ -1473,6 +1502,7 @@ watch(() => activeCommits.value.length, () => {
 });
 
 watch(() => props.repoPath, () => {
+  graphPanX.value = 0;
   queueRepoScrollRestore();
   void nextTick(syncGraphViewport);
 }, { immediate: true });
@@ -1704,7 +1734,13 @@ onUnmounted(() => {
       </div>
       <div class="flex items-center py-0.5 text-[9px] text-[var(--muted-foreground)] uppercase tracking-wider font-medium border-t border-[var(--border)]">
         <div class="flex-shrink-0 px-2 text-right" :style="{ width: graphBranchWidth + 'px' }">Branch / Tag</div>
-        <div v-if="showGraphColumn" class="flex-shrink-0 text-center" :style="{ width: graphWidth + 'px' }">Graph</div>
+        <div
+          v-if="showGraphColumn"
+          class="flex-shrink-0 text-center"
+          :style="{ width: graphViewportWidth + 'px' }"
+          :title="graphHasOverflow ? 'Shift + scroll to pan the graph' : undefined"
+          @wheel="onGraphWheel"
+        >Graph</div>
         <div v-if="showMessageColumn" class="flex-1 px-3">Commit Message</div>
         <div v-if="showAuthorColumn" class="flex-shrink-0 px-1" :style="{ width: AUTHOR_COL + 'px' }">Author</div>
         <div v-if="showAuthorEmailColumn" class="flex-shrink-0 px-1" :style="{ width: EMAIL_COL + 'px' }">Email</div>
@@ -1725,12 +1761,13 @@ onUnmounted(() => {
 
     <div v-else ref="scrollContainer" class="commit-scroll flex-1 overflow-y-auto min-h-0" @scroll="onScroll">
       <div class="relative" :style="{ height: totalH + 'px' }">
+        <div class="absolute inset-0 overflow-hidden pointer-events-none">
         <svg
           v-if="showGraphColumn"
           :key="svgPaintVersion"
           data-commit-graph-lanes
           class="absolute pointer-events-none"
-          :style="{ left: graphBranchWidth + 'px', top: svgViewport.top + 'px', width: graphWidth + 'px', height: svgViewport.height + 'px' }"
+          :style="{ left: (graphBranchWidth - graphPanX) + 'px', top: svgViewport.top + 'px', width: graphWidth + 'px', height: svgViewport.height + 'px' }"
           :viewBox="`0 ${svgViewport.top} ${graphWidth} ${svgViewport.height}`"
         >
           <path
@@ -1795,6 +1832,37 @@ onUnmounted(() => {
           />
 
         </svg>
+        </div>
+
+        <template v-if="showGraphColumn && graphHasOverflow">
+          <div
+            class="absolute inset-y-0 pointer-events-none"
+            :style="{ left: '0px', width: graphBranchWidth + 'px', background: 'var(--background)' }"
+          />
+          <div
+            class="absolute inset-y-0 pointer-events-none"
+            :style="{ left: (graphBranchWidth + graphViewportWidth) + 'px', right: '0px', background: 'var(--background)' }"
+          />
+        </template>
+
+        <div
+          v-if="showGraphColumn && graphHasOverflow && graphCanPanLeft"
+          class="absolute inset-y-0 pointer-events-none"
+          :style="{
+            left: graphBranchWidth + 'px',
+            width: '24px',
+            background: 'linear-gradient(to right, var(--background) 0%, transparent 100%)',
+          }"
+        />
+        <div
+          v-if="showGraphColumn && graphHasOverflow && graphCanPanRight"
+          class="absolute inset-y-0 pointer-events-none"
+          :style="{
+            left: (graphBranchWidth + graphViewportWidth - 24) + 'px',
+            width: '24px',
+            background: 'linear-gradient(to right, transparent 0%, var(--background) 100%)',
+          }"
+        />
 
         <div
           v-if="hasWorkingChanges"
@@ -1807,7 +1875,7 @@ onUnmounted(() => {
           <div class="flex-shrink-0 min-w-0 px-2" :style="{ width: graphBranchWidth + 'px' }">
             <span v-if="!showMessageColumn" class="block truncate text-[9px] font-semibold text-[var(--primary)]">{{ workingChangesBadgeLabel }}</span>
           </div>
-          <div v-if="showGraphColumn" class="flex-shrink-0" :style="{ width: graphWidth + 'px' }" />
+          <div v-if="showGraphColumn" class="flex-shrink-0" :style="{ width: graphViewportWidth + 'px' }" @wheel="onGraphWheel" />
           <div v-if="showMessageColumn" class="flex-1 flex items-center px-3 min-w-0">
             <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[var(--primary)]/20 text-[var(--primary)] border border-[var(--primary)]/30 whitespace-nowrap">
               {{ workingChangesBadgeLabel }}
@@ -1832,7 +1900,7 @@ onUnmounted(() => {
           <div class="flex-shrink-0 min-w-0 px-2" :style="{ width: graphBranchWidth + 'px' }">
             <span v-if="!showMessageColumn" class="block truncate text-[9px] font-semibold text-[#ef4444]">● Conflicts</span>
           </div>
-          <div v-if="showGraphColumn" class="flex-shrink-0" :style="{ width: graphWidth + 'px' }" />
+          <div v-if="showGraphColumn" class="flex-shrink-0" :style="{ width: graphViewportWidth + 'px' }" @wheel="onGraphWheel" />
           <div v-if="showMessageColumn" class="flex-1 flex items-center px-3 min-w-0">
             <span class="px-1.5 py-0.5 rounded text-[9px] font-semibold bg-[#ef4444]/15 text-[#ef4444] border border-[#ef4444]/35">
               ● Conflicts
@@ -2003,17 +2071,27 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div v-if="showGraphColumn" class="flex-shrink-0 relative h-full overflow-visible" :style="{ width: graphWidth + 'px' }">
+          <div
+            v-if="showGraphColumn"
+            class="flex-shrink-0 relative h-full overflow-visible"
+            :style="{ width: graphViewportWidth + 'px' }"
+            @wheel="onGraphWheel"
+          >
             <div
-              class="absolute top-0 bottom-0 pointer-events-none"
-              :style="{
-                left: Math.max(0, lx(item.node.lane) - 4) + 'px',
-                right: '-5px',
-                background: 'linear-gradient(to right, ' + item.node.color + '08 0%, ' + item.node.color + '18 40%, ' + item.node.color + '28 100%)',
-                clipPath: 'ellipse(110% 45% at 100% 50%)',
-                borderRight: '1.5px solid ' + item.node.color + '90'
-              }"
-            />
+              class="absolute inset-y-0 left-0 overflow-hidden pointer-events-none"
+              :style="{ width: (graphViewportWidth + 5) + 'px' }"
+            >
+              <div
+                class="absolute top-0 bottom-0"
+                :style="{
+                  left: (lx(item.node.lane) - graphPanX - 4) + 'px',
+                  right: '0px',
+                  background: 'linear-gradient(to right, ' + item.node.color + '08 0%, ' + item.node.color + '18 40%, ' + item.node.color + '28 100%)',
+                  clipPath: 'ellipse(110% 45% at 100% 50%)',
+                  borderRight: '1.5px solid ' + item.node.color + '90'
+                }"
+              />
+            </div>
           </div>
 
           <div v-if="showMessageColumn" class="flex-1 flex items-center px-3 min-w-[320px] relative z-10" :class="showGraphColumn ? '-ml-6 pl-8' : ''">

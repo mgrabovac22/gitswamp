@@ -2,7 +2,7 @@ import { computed, type Ref } from "vue";
 
 import type { CommitInfo, GraphEdge, GraphNode, StashInfo, TagInfo } from "@/types";
 
-import { CORNER_R, GRAPH_COLORS, LANE_WIDTH, NODE_RADIUS, OVERSCAN } from "./graph.constants";
+import { CORNER_R, GRAPH_COLORS, GRAPH_VIEWPORT_MAX_WIDTH, LANE_WIDTH, NODE_RADIUS, OVERSCAN } from "./graph.constants";
 
 export interface MergedRef {
   name: string;
@@ -283,6 +283,9 @@ export function useCommitGraphLayout(
     const totalLanes = Math.max(graph.value.laneCount, maxStashLane + 1);
     return Math.max((totalLanes + 1) * laneWidth.value + 8, 40);
   });
+
+  const graphViewportWidth = computed(() => Math.min(graphWidth.value, GRAPH_VIEWPORT_MAX_WIDTH));
+  const graphOverflowWidth = computed(() => Math.max(0, graphWidth.value - graphViewportWidth.value));
 
   const wcRows = computed(() => {
     let n = 0;
@@ -811,6 +814,8 @@ export function useCommitGraphLayout(
     stashNodes,
     headCommitIndex,
     graphWidth,
+    graphViewportWidth,
+    graphOverflowWidth,
     wcOffset,
     totalH,
     svgViewport,

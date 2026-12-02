@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { reactive, ref } from "vue";
 import type { CommitInfo, StashInfo, TagInfo } from "@/types";
+import { GRAPH_VIEWPORT_MAX_WIDTH } from "@/view/commit/graph/graph.constants";
 import { useCommitGraphLayout } from "@/view/commit/graph/useCommitGraphLayout";
 
 function commit(sha: string, parent_shas: string[] = [], refs: string[] = []): CommitInfo {
@@ -155,5 +156,23 @@ describe("Commit graph layout", () => {
     expect(graph.stashNodes.value).toHaveLength(2);
     expect(graph.stashesAtCommit(1)).toEqual([]);
     expect(graph.graphWidth.value).toBeGreaterThan(graph.lx(2));
+  });
+
+  it("caps the graph viewport and reports horizontal overflow only for wide graphs", () => {
+    const narrow = fixture([commit("tip", [], ["main"])]);
+    expect(narrow.graphWidth.value).toBeLessThanOrEqual(GRAPH_VIEWPORT_MAX_WIDTH);
+    expect(narrow.graphViewportWidth.value).toBe(narrow.graphWidth.value);
+    expect(narrow.graphOverflowWidth.value).toBe(0);
+
+    const stash = (index: number): StashInfo => ({
+      index, parent_sha: "tip", stash_sha: `stash-${index}`, branch: "main", message: "Draft", timestamp: "",
+    });
+    const wide = fixture([commit("tip", [], ["main"])], {
+      stashes: Array.from({ length: 20 }, (_, index) => stash(index)),
+    });
+
+    expect(wide.graphWidth.value).toBeGreaterThan(GRAPH_VIEWPORT_MAX_WIDTH);
+    expect(wide.graphViewportWidth.value).toBe(GRAPH_VIEWPORT_MAX_WIDTH);
+    expect(wide.graphOverflowWidth.value).toBe(wide.graphWidth.value - GRAPH_VIEWPORT_MAX_WIDTH);
   });
 });
