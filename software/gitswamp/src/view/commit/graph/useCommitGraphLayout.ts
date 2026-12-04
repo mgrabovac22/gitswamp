@@ -45,6 +45,25 @@ function normalizedRefName(refName: string): string | null {
   return value.replace(/^origin\//, "");
 }
 
+function collectBranchRefs(refs: string[]): MergedRef[] {
+  const map = new Map<string, MergedRef>();
+  for (const raw of refs) {
+    if (raw.includes("HEAD") || raw.includes("->")) continue;
+    const name = normalizedRefName(raw);
+    if (!name) continue;
+
+    const remote = raw.trim().startsWith("origin/");
+    const existing = map.get(name);
+    if (existing) {
+      if (remote) existing.remote = true;
+      else existing.local = true;
+    } else {
+      map.set(name, { name, local: !remote, remote });
+    }
+  }
+  return Array.from(map.values());
+}
+
 function preferredLaneFromRefs(
   commit: CommitInfo,
   branchLaneMap: Map<string, number>,
@@ -100,6 +119,7 @@ function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
       continuations: [] as GraphEdge[],
       laneCount: 0,
       branchLanes: new Map<string, number>(),
+      laneBranchRefs: new Map<number, MergedRef[]>(),
     };
   }
 
@@ -108,6 +128,7 @@ function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
 
   const laneHintsBySha = new Map<string, number>();
   const branchLaneMap = new Map<string, number>();
+  const laneBranchRefs = new Map<number, MergedRef[]>();
 
   const nodes: GraphNode[] = [];
   let maxLane = 0;
@@ -134,6 +155,22 @@ function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
     });
 
     registerCommitRefs(commit, lane, branchLaneMap);
+
+    const branchRefs = collectBranchRefs(commit.refs);
+    if (branchRefs.length > 0) {
+      const laneRefs = laneBranchRefs.get(lane);
+      if (!laneRefs) {
+        laneBranchRefs.set(lane, branchRefs);
+      } else {
+        for (const ref of branchRefs) {
+          const existing = laneRefs.find((candidate) => candidate.name === ref.name);
+          if (!existing) continue;
+          existing.local = existing.local || ref.local;
+          existing.remote = existing.remote || ref.remote;
+        }
+      }
+    }
+
     maxLane = Math.max(maxLane, reserveParentLaneHints(commit, lane, laneHintsBySha));
   }
 
@@ -177,6 +214,7 @@ function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
     continuations: [...pending.values()].sort((a, b) => a.fromIndex - b.fromIndex),
     laneCount: Math.max(1, maxLane + 1),
     branchLanes: branchLaneMap,
+    laneBranchRefs,
   };
 }
 
@@ -225,6 +263,40 @@ export function useCommitGraphLayout(
   laneWidth: Ref<number>,
 ) {
   const graph = computed(() => buildGraphModel(props.commits, props.hasMore === true));
+
+  // Resolve each lane's branch once per graph change instead of sorting refs
+  // on every row render. The map is bounded by the lane count, so memory stays
+  // small even for very long histories.
+  const laneBranches = computed(() => {
+    const branches = new Map<number, DisplayRef>();
+    for (const [lane, refs] of graph.value.laneBranchRefs) {
+      if (refs.length === 0) continue;
+
+      let best = refs[0];
+      let bestRank = branchRank(best);
+      for (let i = 1; i < refs.length; i += 1) {
+        const rank = branchRank(refs[i]);
+        if (rank < bestRank) {
+          best = refs[i];
+          bestRank = rank;
+        }
+      }
+
+      branches.set(lane, {
+        kind: "branch",
+        key: "branch:" + best.name,
+        name: best.name,
+        local: best.local,
+        remote: best.remote,
+      });
+    }
+    return branches;
+  });
+
+  function branchRank(ref: MergedRef): number {
+    if (ref.local && ref.name === props.currentBranch) return 0;
+    return ref.local ? 1 : 2;
+  }
 
   function laneX(lane: number): number {
     return lane * laneWidth.value + laneWidth.value / 2 + 4;
@@ -800,6 +872,10 @@ export function useCommitGraphLayout(
     return refs;
   }
 
+  function branchRefForLane(lane: number): DisplayRef | null {
+    return laneBranches.value.get(lane) ?? null;
+  }
+
   function topDisplayRef(commit: CommitInfo): DisplayRef | null {
     const refs = displayRefs(commit);
     return refs.length > 0 ? refs[0] : null;
@@ -833,6 +909,7 @@ export function useCommitGraphLayout(
     wcLaneX,
     mergedRefs,
     displayRefs,
+    branchRefForLane,
     topDisplayRef,
     extraDisplayRefCount,
   };

@@ -33,6 +33,31 @@ describe("Commit graph layout", () => {
     expect(graph.extraDisplayRefCount(tip)).toBe(2);
   });
 
+  it("resolves the branch that owns a lane for selected-commit hints", () => {
+    const graph = fixture([
+      commit("main-tip", ["feature-tip"], ["main"]),
+      commit("feature-tip", ["main-old"], ["feature"]),
+      commit("main-old", ["root"]),
+      commit("root"),
+    ]);
+
+    expect(graph.branchRefForLane(0)).toMatchObject({ kind: "branch", name: "main", local: true });
+    expect(graph.branchRefForLane(1)).toBeNull();
+
+    const merged = fixture([
+      commit("merge", ["left", "right"], ["main"]),
+      commit("right", ["root"], ["topic"]),
+      commit("left", ["root"]),
+      commit("root"),
+    ]);
+
+    expect(merged.branchRefForLane(0)).toMatchObject({ name: "main" });
+    expect(merged.branchRefForLane(1)).toMatchObject({ name: "topic" });
+
+    const shared = fixture([commit("tip", [], ["main", "topic"])], { currentBranch: "topic" });
+    expect(shared.branchRefForLane(0)).toMatchObject({ name: "topic" });
+  });
+
   it("displays a detached HEAD without treating a remote HEAD alias as a branch", () => {
     const remote = commit("remote", [], ["origin/main", "origin/HEAD -> origin/main"]);
     const selected = commit("selected", [], ["HEAD"]);

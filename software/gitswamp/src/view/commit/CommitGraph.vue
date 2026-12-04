@@ -668,6 +668,7 @@ const {
   wcLaneX,
   mergedRefs,
   displayRefs,
+  branchRefForLane,
   topDisplayRef,
   extraDisplayRefCount,
 } = useCommitGraphLayout(layoutProps, rowHeight, scrollTop, viewportHeight, graphLaneWidth);
@@ -697,6 +698,63 @@ watch(graphOverflowWidth, (overflow) => {
     graphPanX.value = overflow;
   }
 });
+
+type BranchHint = { branch: DisplayRef; hover: boolean };
+
+// Resolve branch hints and selected badges once per visible range. Hovering is
+// handled entirely by CSS so moving the mouse over rows never re-renders the
+// graph (and never interferes with commit selection).
+const branchUi = computed(() => {
+  const hints = new Map<string, BranchHint>();
+  const selectedBadges = new Set<string>();
+  const selected = selectedShaSet.value;
+
+  for (const item of visibleNodes.value) {
+    const commit = item.node.commit;
+    const top = topDisplayRef(commit);
+    const topIsBranch = top?.kind === "branch";
+
+    if (selected.has(commit.sha)) {
+      // A selected commit that already shows a branch badge keeps it; the
+      // selection only highlights that badge. Never duplicate the label.
+      if (topIsBranch) {
+        selectedBadges.add(commit.sha);
+        continue;
+      }
+
+      const branch = branchRefForLane(item.node.lane);
+      if (branch) hints.set(commit.sha, { branch, hover: false });
+      continue;
+    }
+
+    if (topIsBranch) continue;
+
+    const branch = branchRefForLane(item.node.lane);
+    if (branch) hints.set(commit.sha, { branch, hover: true });
+  }
+
+  return { hints, selectedBadges };
+});
+
+function branchHintFor(commit: CommitInfo): DisplayRef | null {
+  return branchUi.value.hints.get(commit.sha)?.branch ?? null;
+}
+
+function isHoverBranchHint(commit: CommitInfo): boolean {
+  return branchUi.value.hints.get(commit.sha)?.hover === true;
+}
+
+function isSelectedBranchBadge(commit: CommitInfo): boolean {
+  return branchUi.value.selectedBadges.has(commit.sha);
+}
+
+function selectedBranchHintStyle(color: string): Record<string, string> {
+  return {
+    backgroundColor: color + "28",
+    color,
+    border: "1.5px solid " + color + "55",
+  };
+}
 
 let st: ReturnType<typeof setTimeout> | null = null;
 function onSearch() {
@@ -1945,12 +2003,25 @@ onUnmounted(() => {
             @dragleave.stop="onBranchColumnDragLeave($event)"
             @drop.stop.prevent="onBranchColumnDrop($event, item.node.commit)"
           >
+            <span
+              v-if="branchHintFor(item.node.commit)"
+              class="selected-branch-hint min-w-0 flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold truncate max-w-[110px] select-none"
+              :class="{ 'branch-hover-hint': isHoverBranchHint(item.node.commit) }"
+              :style="selectedBranchHintStyle(item.node.color)"
+              :title="'Branch: ' + (branchHintFor(item.node.commit)?.name ?? '')"
+            >
+              <svg class="w-2.5 h-2.5 flex-shrink-0" viewBox="0 0 16 16" fill="currentColor"><rect x="2" y="4" width="12" height="8" rx="1.5" /><rect x="4" y="12" width="8" height="1.5" rx="0.5" opacity="0.6"/><rect x="6" y="13.5" width="4" height="1" rx="0.5" opacity="0.4"/></svg>
+              <span class="truncate">{{ branchHintFor(item.node.commit)?.name }}</span>
+            </span>
+
             <template v-if="topDisplayRef(item.node.commit)">
               <span
                 class="flex-shrink-0 flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[9px] font-semibold truncate max-w-[110px] shadow-sm"
                 :class="{
                   'branch-draggable': topDisplayRef(item.node.commit)?.kind === 'branch',
                   'branch-dragging': topDisplayRef(item.node.commit)?.kind === 'branch' && dragBranch?.name === topDisplayRef(item.node.commit)?.name,
+                  'selected-branch-badge': isSelectedBranchBadge(item.node.commit),
+                  'hover-branch-badge': topDisplayRef(item.node.commit)?.kind === 'branch' && !isCommitSelected(item.node.commit.sha),
                   'current-branch-badge': topDisplayRef(item.node.commit)?.kind === 'branch'
                     && topDisplayRef(item.node.commit)?.local
                     && topDisplayRef(item.node.commit)?.name === currentBranch
@@ -2576,6 +2647,40 @@ onUnmounted(() => {
 
 .branch-dragging {
   opacity: 0.72;
+}
+
+.selected-branch-badge {
+  position: relative;
+  z-index: 1;
+  opacity: 1;
+  filter: brightness(1.18);
+  box-shadow: 0 0 6px color-mix(in srgb, currentColor 30%, transparent);
+  transition: filter 0.1s ease;
+}
+
+.selected-branch-hint {
+  position: relative;
+  z-index: 1;
+  opacity: 0.32;
+  transition: opacity 0.08s ease;
+}
+
+.selected-branch-hint.branch-hover-hint {
+  display: none;
+  opacity: 0.5;
+}
+
+.graph-row:not(.selected-commit-row):not(.selected-commit-row--multi):hover .selected-branch-hint.branch-hover-hint {
+  display: flex;
+}
+
+.hover-branch-badge {
+  transition: filter 0.08s ease, box-shadow 0.08s ease;
+}
+
+.graph-row:not(.selected-commit-row):not(.selected-commit-row--multi):hover .hover-branch-badge {
+  filter: brightness(1.12);
+  box-shadow: 0 0 5px color-mix(in srgb, currentColor 24%, transparent);
 }
 
 .working-node {

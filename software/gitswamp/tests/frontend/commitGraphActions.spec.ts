@@ -36,12 +36,47 @@ afterEach(() => { localStorage.clear(); vi.useRealTimers(); vi.unstubAllGlobals(
 describe("Commit graph interactions", () => {
   it("selects a commit and preserves additive clicks for multi-selection", async () => {
     const ui = graph();
+    await ui.row(head).trigger("mouseenter");
     await ui.row(head).trigger("click");
+    await ui.row(root).trigger("mouseenter");
     await ui.row(root).trigger("click", { ctrlKey: true });
     expect(ui.wrapper.emitted("select")).toEqual([[{ commit: ui.commits[1], additive: false }], [{ commit: ui.commits[2], additive: true }]]);
     await ui.wrapper.setProps({ selectedShas: [head, root] });
     expect(ui.row(head).classes()).toContain("selected-commit-row--multi");
     expect(ui.row(root).classes()).toContain("selected-commit-row--multi");
+  });
+
+  it("highlights the existing branch badge and exposes the lane branch on hover", async () => {
+    const a = commit("a".repeat(40), "A", ["b".repeat(40)], ["main"]);
+    const b = commit("b".repeat(40), "B", ["c".repeat(40)]);
+    const c = commit("c".repeat(40), "C", []);
+    const ui = graph({ commits: [a, b, c], selected: a });
+    const { wrapper } = ui;
+
+    expect(wrapper.get(`#commit-row-${a.sha} [title="main"]`).classes()).toContain("selected-branch-badge");
+    expect(wrapper.find(`#commit-row-${a.sha} .selected-branch-hint`).exists()).toBe(false);
+
+    const hoverHint = ui.row(b.sha).get(".selected-branch-hint");
+    expect(hoverHint.classes()).toContain("branch-hover-hint");
+    expect(hoverHint.text()).toContain("main");
+
+    await ui.row(a.sha).trigger("mouseenter");
+    expect(ui.row(a.sha).find(".hover-branch-badge").exists()).toBe(false);
+    expect(ui.row(a.sha).find(".selected-branch-hint").exists()).toBe(false);
+    await ui.row(a.sha).trigger("mouseleave");
+
+    await wrapper.setProps({ selected: b });
+    await nextTick();
+
+    const hint = wrapper.get(`#commit-row-${b.sha} .selected-branch-hint`);
+    expect(hint.attributes("title")).toBe("Branch: main");
+    expect(hint.text()).toContain("main");
+    expect(hint.classes()).not.toContain("branch-hover-hint");
+
+    const multi = commit("d".repeat(40), "D", [], ["main", "topic"]);
+    const multiUi = graph({ commits: [multi], selected: multi });
+    expect(multiUi.wrapper.findAll(`#commit-row-${multi.sha} .selected-branch-hint`)).toHaveLength(0);
+    expect(multiUi.wrapper.findAll(`#commit-row-${multi.sha} .selected-branch-badge`)).toHaveLength(1);
   });
 
   it("loads more commits when Ctrl+Arrow follows a branch past the loaded page", async () => {
