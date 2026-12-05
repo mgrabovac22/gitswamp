@@ -79,6 +79,58 @@ describe("Commit graph interactions", () => {
     expect(multiUi.wrapper.findAll(`#commit-row-${multi.sha} .selected-branch-badge`)).toHaveLength(1);
   });
 
+  it("resizes the graph viewport up to its capped maximum", async () => {
+    const stashes: StashInfo[] = Array.from({ length: 30 }, (_, index) => ({
+      index,
+      parent_sha: head,
+      stash_sha: `stash-${index}`,
+      branch: "main",
+      message: "Draft",
+      timestamp: "",
+    }));
+    const ui = graph({ stashes });
+    const handle = ui.wrapper.get(".graph-width-resize");
+    const header = handle.element.parentElement as HTMLElement;
+
+    expect(header.style.width).toBe("252px");
+
+    await handle.trigger("pointerdown", { button: 0, clientX: 100 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 1200 }));
+    await nextTick();
+
+    expect(header.style.width).toBe("504px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+
+    await handle.trigger("pointerdown", { button: 0, clientX: 400 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 0 }));
+    await nextTick();
+
+    expect(header.style.width).toBe("252px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+  });
+
+  it("resizes the Branch / Tag column by at most 50px", async () => {
+    const ui = graph();
+    const handle = ui.wrapper.get(".graph-column-resize");
+    const header = handle.element.parentElement as HTMLElement;
+
+    expect(header.style.width).toBe("140px");
+
+    await handle.trigger("pointerdown", { button: 0, clientX: 140 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 400 }));
+    await nextTick();
+
+    expect(header.style.width).toBe("190px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+
+    await handle.trigger("pointerdown", { button: 0, clientX: 190 });
+    window.dispatchEvent(new MouseEvent("pointermove", { clientX: 0 }));
+    await nextTick();
+
+    expect(header.style.width).toBe("140px");
+    window.dispatchEvent(new MouseEvent("pointerup"));
+  });
+
   it("loads more commits when Ctrl+Arrow follows a branch past the loaded page", async () => {
     const a = commit("a".repeat(40), "A", ["b".repeat(40)], ["main"]);
     const b = commit("b".repeat(40), "B", ["c".repeat(40)]);

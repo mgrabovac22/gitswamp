@@ -6,7 +6,10 @@ import type { CommitInfo, StashInfo, TagInfo } from "@/types";
 import {
   AUTHOR_COL,
   BRANCH_COL,
+  BRANCH_COL_MAX,
   GRAPH_COLORS,
+  GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH,
+  GRAPH_VIEWPORT_MAX_WIDTH,
   NODE_RADIUS,
   SHA_COL,
 } from "./graph/graph.constants";
@@ -110,6 +113,7 @@ const hoveredRefRow = ref<number | null>(null);
 const hoveredStashRow = ref<number | null>(null);
 const graphLaneWidth = ref(20);
 const graphBranchWidth = ref(BRANCH_COL);
+const graphViewportWidthPref = ref(GRAPH_VIEWPORT_MAX_WIDTH);
 const graphPanX = ref(0);
 
 const ctxVisible = ref(false);
@@ -148,6 +152,7 @@ const GRAPH_ISOLATE_BRANCH_STORAGE_KEY = "gitswamp-graph-isolate-branch";
 const GRAPH_SCROLL_POSITION_PREFIX = "gitswamp-graph-scroll::";
 const GRAPH_LANE_WIDTH_STORAGE_KEY = "gitswamp-graph-lane-width";
 const GRAPH_BRANCH_WIDTH_STORAGE_KEY = "gitswamp-graph-branch-width";
+const GRAPH_VIEWPORT_WIDTH_STORAGE_KEY = "gitswamp-graph-viewport-width";
 const TIME_AGO_COL = 88;
 const DATE_COL = 136;
 const EMAIL_COL = 180;
@@ -468,6 +473,7 @@ function resetGraphSettings() {
   isolatedBranchName.value = "";
   graphLaneWidth.value = 20;
   graphBranchWidth.value = BRANCH_COL;
+  graphViewportWidthPref.value = GRAPH_VIEWPORT_MAX_WIDTH;
 }
 
 function isolateSpecificBranch(branchName: string) {
@@ -650,6 +656,8 @@ const {
   graph,
   graphWidth,
   graphViewportWidth,
+  graphViewportMinWidth,
+  graphViewportMaxWidth,
   graphOverflowWidth,
   wcOffset,
   totalH,
@@ -671,11 +679,63 @@ const {
   branchRefForLane,
   topDisplayRef,
   extraDisplayRefCount,
-} = useCommitGraphLayout(layoutProps, rowHeight, scrollTop, viewportHeight, graphLaneWidth);
+} = useCommitGraphLayout(layoutProps, rowHeight, scrollTop, viewportHeight, graphLaneWidth, graphViewportWidthPref);
 
 const graphHasOverflow = computed(() => graphOverflowWidth.value > 0);
 const graphCanPanLeft = computed(() => graphPanX.value > 0);
 const graphCanPanRight = computed(() => graphPanX.value < graphOverflowWidth.value);
+const graphViewportCanResize = computed(() => graphViewportMaxWidth.value > graphViewportMinWidth.value);
+
+type GraphResizeTarget = "graph" | "branch";
+
+function clampResize(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function beginGraphResize(target: GraphResizeTarget, event: PointerEvent) {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+
+  const startX = event.clientX;
+  const startGraphWidth = graphViewportWidth.value;
+  const startBranchWidth = graphBranchWidth.value;
+  const handle = event.currentTarget as HTMLElement;
+
+  try {
+    handle.setPointerCapture(event.pointerId);
+  } catch {}
+
+  function onMove(moveEvent: PointerEvent) {
+    const delta = moveEvent.clientX - startX;
+    if (target === "graph") {
+      graphViewportWidthPref.value = clampResize(
+        startGraphWidth + delta,
+        graphViewportMinWidth.value,
+        graphViewportMaxWidth.value,
+      );
+      return;
+    }
+    graphBranchWidth.value = clampResize(startBranchWidth + delta, BRANCH_COL, BRANCH_COL_MAX);
+  }
+
+  function stopResize() {
+    try {
+      handle.releasePointerCapture(event.pointerId);
+    } catch {}
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", stopResize);
+    window.removeEventListener("pointercancel", stopResize);
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+  }
+
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", stopResize);
+  window.addEventListener("pointercancel", stopResize);
+  document.body.style.cursor = "ew-resize";
+  document.body.style.userSelect = "none";
+}
 
 function panGraphBy(delta: number) {
   if (graphOverflowWidth.value <= 0) return;
@@ -1589,6 +1649,12 @@ watch(graphBranchWidth, (value) => {
   } catch {}
 });
 
+watch(graphViewportWidthPref, (value) => {
+  try {
+    localStorage.setItem(GRAPH_VIEWPORT_WIDTH_STORAGE_KEY, String(value));
+  } catch {}
+});
+
 watch(isolateCurrentBranch, (value) => {
   localStorage.setItem(GRAPH_ISOLATE_STORAGE_KEY, String(value));
 });
@@ -1625,8 +1691,17 @@ onMounted(() => {
   }
 
   const savedBranchWidth = Number(localStorage.getItem(GRAPH_BRANCH_WIDTH_STORAGE_KEY));
-  if (Number.isFinite(savedBranchWidth) && savedBranchWidth >= 100) {
-    graphBranchWidth.value = Math.min(240, Math.round(savedBranchWidth));
+  if (Number.isFinite(savedBranchWidth) && savedBranchWidth > 0) {
+    graphBranchWidth.value = clampResize(Math.round(savedBranchWidth), BRANCH_COL, BRANCH_COL_MAX);
+  }
+
+  const savedViewportWidth = Number(localStorage.getItem(GRAPH_VIEWPORT_WIDTH_STORAGE_KEY));
+  if (Number.isFinite(savedViewportWidth) && savedViewportWidth > 0) {
+    graphViewportWidthPref.value = clampResize(
+      Math.round(savedViewportWidth),
+      1,
+      GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH,
+    );
   }
 
   const savedIsolate = localStorage.getItem(GRAPH_ISOLATE_STORAGE_KEY);
@@ -1791,14 +1866,29 @@ onUnmounted(() => {
         </button>
       </div>
       <div class="flex items-center py-0.5 text-[9px] text-[var(--muted-foreground)] uppercase tracking-wider font-medium border-t border-[var(--border)]">
-        <div class="flex-shrink-0 px-2 text-right" :style="{ width: graphBranchWidth + 'px' }">Branch / Tag</div>
+        <div class="relative flex-shrink-0 px-2 text-right" :style="{ width: graphBranchWidth + 'px' }">
+          Branch / Tag
+          <span
+            class="graph-column-resize"
+            title="Drag to resize the Branch / Tag column"
+            @pointerdown="beginGraphResize('branch', $event)"
+          />
+        </div>
         <div
           v-if="showGraphColumn"
-          class="flex-shrink-0 text-center"
+          class="relative flex-shrink-0 text-center"
           :style="{ width: graphViewportWidth + 'px' }"
           :title="graphHasOverflow ? 'Shift + scroll to pan the graph' : undefined"
           @wheel="onGraphWheel"
-        >Graph</div>
+        >
+          Graph
+          <span
+            v-if="graphViewportCanResize"
+            class="graph-width-resize"
+            title="Drag to resize the graph width"
+            @pointerdown="beginGraphResize('graph', $event)"
+          />
+        </div>
         <div v-if="showMessageColumn" class="flex-1 px-3">Commit Message</div>
         <div v-if="showAuthorColumn" class="flex-shrink-0 px-1" :style="{ width: AUTHOR_COL + 'px' }">Author</div>
         <div v-if="showAuthorEmailColumn" class="flex-shrink-0 px-1" :style="{ width: EMAIL_COL + 'px' }">Email</div>
@@ -2258,8 +2348,8 @@ onUnmounted(() => {
                   <input
                     v-model.number="graphBranchWidth"
                     type="range"
-                    min="100"
-                    max="240"
+                    :min="BRANCH_COL"
+                    :max="BRANCH_COL_MAX"
                     step="5"
                     class="w-full accent-[var(--primary)]"
                   />
@@ -2826,6 +2916,44 @@ onUnmounted(() => {
   grid-template-areas:
     "icon main"
     "sub sub";
+}
+
+.graph-column-resize,
+.graph-width-resize {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 6;
+}
+
+/* Align the graph divider with the colored lane borders drawn in each row. */
+.graph-width-resize {
+  right: -8px;
+}
+
+.graph-column-resize::after,
+.graph-width-resize::after {
+  content: "";
+  position: absolute;
+  top: 15%;
+  bottom: 15%;
+  left: 3px;
+  width: 1px;
+  border-radius: 1px;
+  background: color-mix(in srgb, var(--muted-foreground) 45%, transparent);
+  opacity: 1;
+  transition: background-color 0.12s ease, opacity 0.12s ease;
+}
+
+.graph-column-resize:hover::after,
+.graph-column-resize:active::after,
+.graph-width-resize:hover::after,
+.graph-width-resize:active::after {
+  background: var(--primary);
+  opacity: 0.9;
 }
 </style>
 

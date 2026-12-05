@@ -2,7 +2,7 @@ import { computed, type Ref } from "vue";
 
 import type { CommitInfo, GraphEdge, GraphNode, StashInfo, TagInfo } from "@/types";
 
-import { CORNER_R, GRAPH_COLORS, GRAPH_VIEWPORT_MAX_WIDTH, LANE_WIDTH, NODE_RADIUS, OVERSCAN } from "./graph.constants";
+import { CORNER_R, GRAPH_COLORS, GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH, GRAPH_VIEWPORT_MAX_WIDTH, LANE_WIDTH, NODE_RADIUS, OVERSCAN } from "./graph.constants";
 
 export interface MergedRef {
   name: string;
@@ -261,6 +261,7 @@ export function useCommitGraphLayout(
   scrollTop: Ref<number>,
   viewportHeight: Ref<number>,
   laneWidth: Ref<number>,
+  viewportWidth?: Ref<number>,
 ) {
   const graph = computed(() => buildGraphModel(props.commits, props.hasMore === true));
 
@@ -356,7 +357,15 @@ export function useCommitGraphLayout(
     return Math.max((totalLanes + 1) * laneWidth.value + 8, 40);
   });
 
-  const graphViewportWidth = computed(() => Math.min(graphWidth.value, GRAPH_VIEWPORT_MAX_WIDTH));
+  // The viewport starts at the original cap and may grow up to twice that cap,
+  // but never past the graph's natural width. Narrow graphs keep their current
+  // width so resizing cannot add blank space where none existed before.
+  const graphViewportMinWidth = computed(() => Math.min(GRAPH_VIEWPORT_MAX_WIDTH, graphWidth.value));
+  const graphViewportMaxWidth = computed(() => Math.min(graphWidth.value, GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH));
+  const graphViewportWidth = computed(() => {
+    const requested = viewportWidth?.value ?? GRAPH_VIEWPORT_MAX_WIDTH;
+    return Math.min(graphViewportMaxWidth.value, Math.max(graphViewportMinWidth.value, requested));
+  });
   const graphOverflowWidth = computed(() => Math.max(0, graphWidth.value - graphViewportWidth.value));
 
   const wcRows = computed(() => {
@@ -891,6 +900,8 @@ export function useCommitGraphLayout(
     headCommitIndex,
     graphWidth,
     graphViewportWidth,
+    graphViewportMinWidth,
+    graphViewportMaxWidth,
     graphOverflowWidth,
     wcOffset,
     totalH,

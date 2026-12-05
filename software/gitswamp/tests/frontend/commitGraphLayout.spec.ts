@@ -1,18 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { reactive, ref } from "vue";
 import type { CommitInfo, StashInfo, TagInfo } from "@/types";
-import { GRAPH_VIEWPORT_MAX_WIDTH } from "@/view/commit/graph/graph.constants";
+import { GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH, GRAPH_VIEWPORT_MAX_WIDTH } from "@/view/commit/graph/graph.constants";
 import { useCommitGraphLayout } from "@/view/commit/graph/useCommitGraphLayout";
 
 function commit(sha: string, parent_shas: string[] = [], refs: string[] = []): CommitInfo {
   return { sha, short_sha: sha, message: sha, author_name: "Test", author_email: "test@example.invalid", timestamp: 1, time_ago: "now", parent_shas, refs };
 }
 
-function fixture(commits: CommitInfo[], options: Partial<Parameters<typeof useCommitGraphLayout>[0]> = {}) {
+function fixture(
+  commits: CommitInfo[],
+  options: Partial<Parameters<typeof useCommitGraphLayout>[0]> = {},
+  viewportWidth = ref(GRAPH_VIEWPORT_MAX_WIDTH),
+) {
   const rowHeight = ref(32);
   const scrollTop = ref(0);
   const props = reactive({ commits, currentBranch: "main", hasWorkingChanges: false, hasConflicts: false, ...options });
-  return { ...useCommitGraphLayout(props, rowHeight, scrollTop, ref(320), ref(24)), rowHeight, scrollTop, props };
+  return { ...useCommitGraphLayout(props, rowHeight, scrollTop, ref(320), ref(24), viewportWidth), rowHeight, scrollTop, props, viewportWidth };
 }
 
 describe("Commit graph layout", () => {
@@ -199,5 +203,31 @@ describe("Commit graph layout", () => {
     expect(wide.graphWidth.value).toBeGreaterThan(GRAPH_VIEWPORT_MAX_WIDTH);
     expect(wide.graphViewportWidth.value).toBe(GRAPH_VIEWPORT_MAX_WIDTH);
     expect(wide.graphOverflowWidth.value).toBe(wide.graphWidth.value - GRAPH_VIEWPORT_MAX_WIDTH);
+  });
+
+  it("resizes the graph viewport within its allowed bounds", () => {
+    const stash = (index: number): StashInfo => ({
+      index, parent_sha: "tip", stash_sha: `stash-${index}`, branch: "main", message: "Draft", timestamp: "",
+    });
+    const viewportWidth = ref(400);
+    const wide = fixture([commit("tip", [], ["main"])], {
+      stashes: Array.from({ length: 20 }, (_, index) => stash(index)),
+    }, viewportWidth);
+
+    expect(wide.graphViewportMinWidth.value).toBe(GRAPH_VIEWPORT_MAX_WIDTH);
+    expect(wide.graphViewportMaxWidth.value).toBe(
+      Math.min(wide.graphWidth.value, GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH),
+    );
+    expect(wide.graphViewportWidth.value).toBe(400);
+
+    viewportWidth.value = 9999;
+    expect(wide.graphViewportWidth.value).toBe(wide.graphViewportMaxWidth.value);
+
+    viewportWidth.value = 10;
+    expect(wide.graphViewportWidth.value).toBe(wide.graphViewportMinWidth.value);
+
+    const narrow = fixture([commit("tip", [], ["main"])], {}, ref(400));
+    expect(narrow.graphWidth.value).toBeLessThan(GRAPH_VIEWPORT_MAX_WIDTH);
+    expect(narrow.graphViewportWidth.value).toBe(narrow.graphWidth.value);
   });
 });
