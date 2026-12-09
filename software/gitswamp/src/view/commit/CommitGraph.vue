@@ -2847,14 +2847,16 @@ onUnmounted(() => {
 }
 .ctx-main {
   grid-area: main;
-  font-size: 10px;
-  line-height: 1.2;
+  /* Match the commit message size; the variable tracks the commit font scale. */
+  font-size: var(--commit-message-font-size, 11px);
+  line-height: 1.25;
 }
 .ctx-sub {
   grid-area: sub;
   display: none;
-  font-size: 8px;
-  line-height: 1.2;
+  /* Slightly smaller than the main label, but still scales with the commit font. */
+  font-size: calc(var(--commit-message-font-size, 11px) - 1px);
+  line-height: 1.25;
   color: var(--muted-foreground);
 }
 .ctx-amend-item {
@@ -2888,7 +2890,8 @@ onUnmounted(() => {
   padding: 0.3rem 0.45rem;
   border-radius: 0.35rem;
   transition: background-color 0.15s ease;
-  font-size: 9px;
+  /* Nested submenu entries (e.g. Reset modes) track the commit font scale too. */
+  font-size: calc(var(--commit-message-font-size, 11px) - 1px);
   line-height: 1.25;
 }
 .ctx-item-sub:hover {

@@ -58,6 +58,7 @@ import { useAppUpdate } from "@/features/updater/useAppUpdate";
 import AppUpdatePanel from "@/features/updater/AppUpdatePanel.vue";
 import { visualiseOperationsEnabled, storeVisualiseOperations } from "@/shared/config/visualiseOperationsPreferences";
 import AppButton from "@/shared/ui/AppButton.vue";
+import { defaultRepositoryDirectory, rememberCloneDirectory } from "@/view/repository/repositoryDirectory";
 import DesktopPetSettings from "@/features/shell/DesktopPetSettings.vue";
 import AzureDevOpsIcon from "@/shared/ui/AzureDevOpsIcon.vue";
 import BitbucketIcon from "@/shared/ui/BitbucketIcon.vue";
@@ -89,6 +90,8 @@ type OrganisationProvider = "github" | "gitlab" | "bitbucket" | "azure";
 type OrganisationSearchProvider = OrganisationProvider | "all";
 type OrganisationVisibilityFilter = "all" | "private" | "public";
 type OrganisationSortMode = "stars-desc" | "name-asc";
+type OrganisationCloneMode = "search" | "links";
+type OrganisationViewerRole = "owner" | "admin" | "maintain" | "write" | "read" | "public";
 type BackgroundMaintenancePreset = "quiet" | "guard" | "speed" | "off";
 
 interface GithubRepo {
@@ -101,6 +104,7 @@ interface GithubRepo {
   owner_type?: string;
   viewer_login?: string;
   is_public_search_result?: boolean;
+  viewer_permission?: string;
 }
 
 interface GitlabRepo {
@@ -169,6 +173,17 @@ interface OrganisationRepoCandidate {
   description: string;
   isPrivate: boolean;
   stars: number;
+  viewerRole: OrganisationViewerRole;
+}
+
+interface OrganisationManualRepo {
+  id: string;
+  label: string;
+  provider: OrganisationProvider | "git";
+  cloneUrlHttps: string;
+  cloneUrlSsh: string;
+  webUrl: string;
+  isPrivate: boolean;
 }
 
 interface OrganisationProfile {
@@ -286,7 +301,8 @@ const installGitBusy = ref(false);
 
 const organisationProvider = ref<OrganisationSearchProvider>("github");
 const organisationQuery = ref("");
-const organisationDestination = ref(String.raw`C:\Repozitoriji`);
+const organisationDestination = ref("");
+const organisationCloneMode = ref<OrganisationCloneMode>("search");
 const organisationRepos = ref<OrganisationRepoCandidate[]>([]);
 const organisationSelectedRepoIds = ref<string[]>([]);
 const organisationCloneProtocol = ref<"https" | "ssh">("https");
@@ -301,6 +317,13 @@ const organisationCloneFailed = ref(0);
 const organisationAutoSelectConnected = ref(false);
 const organisationClearSelectionAfterClone = ref(false);
 const organisationRememberDestination = ref(false);
+const organisationManualInput = ref("");
+const organisationManualRepos = ref<OrganisationManualRepo[]>([]);
+const organisationManualError = ref<string | null>(null);
+const organisationManualBusy = ref(false);
+const organisationManualDone = ref(0);
+const organisationManualFailed = ref(0);
+const organisationManualInputRef = ref<HTMLTextAreaElement | null>(null);
 const confirmExternalRepositoryLinks = ref(false);
 
 const organisationProfiles = ref<OrganisationProfile[]>([]);
@@ -453,6 +476,12 @@ const filteredOrganisationRepos = computed(() => {
       const rightRank = getOrganisationRepoSortRank(b, searchTerms);
       if (leftRank !== rightRank) {
         return leftRank - rightRank;
+      }
+
+      const leftRole = organisationViewerRoleRank(a.viewerRole);
+      const rightRole = organisationViewerRoleRank(b.viewerRole);
+      if (leftRole !== rightRole) {
+        return leftRole - rightRole;
       }
 
       if (b.stars !== a.stars) {
@@ -855,6 +884,12 @@ function sortOrganisationRepos(items: OrganisationRepoCandidate[], query: string
       return left.accessSource === "connected" ? -1 : 1;
     }
 
+    const leftRole = organisationViewerRoleRank(left.viewerRole);
+    const rightRole = organisationViewerRoleRank(right.viewerRole);
+    if (leftRole !== rightRole) {
+      return leftRole - rightRole;
+    }
+
     const leftOrgRank = left.ownerType === "organization" || left.ownerType === "project" ? 0 : 1;
     const rightOrgRank = right.ownerType === "organization" || right.ownerType === "project" ? 0 : 1;
     if (leftOrgRank !== rightOrgRank) {
@@ -873,6 +908,88 @@ function sortOrganisationRepos(items: OrganisationRepoCandidate[], query: string
   });
 }
 
+function organisationViewerRoleRank(role: OrganisationViewerRole): number {
+  switch (role) {
+    case "owner":
+      return 0;
+    case "admin":
+      return 1;
+    case "maintain":
+      return 2;
+    case "write":
+      return 3;
+    case "read":
+      return 4;
+    default:
+      return 5;
+  }
+}
+
+function organisationViewerRoleLabel(role: OrganisationViewerRole): string {
+  switch (role) {
+    case "owner":
+      return "owner";
+    case "admin":
+      return "admin";
+    case "maintain":
+      return "maintainer";
+    case "write":
+      return "contributor";
+    case "read":
+      return "member";
+    default:
+      return "public";
+  }
+}
+
+/**
+ * Collapses the result badges into a single, small label. A repository can be
+ * one of: yours (personal/direct access), an organisation/project repo you have
+ * access to, or a public search result.
+ */
+function organisationRepoBadge(repo: OrganisationRepoCandidate): {
+  label: string;
+  className: string;
+  title: string;
+} {
+  if (repo.accessSource === "public") {
+    return {
+      label: "public",
+      className: "bg-[var(--secondary)] text-[var(--muted-foreground)]",
+      title: "Public repository found through search.",
+    };
+  }
+
+  if (repo.ownerType === "organization" || repo.ownerType === "project") {
+    return {
+      label: "organization",
+      className: "bg-[#3b82f6]/15 text-[#3b82f6]",
+      title: "Organisation or project repository you have access to.",
+    };
+  }
+
+  return {
+    label: "mine",
+    className: "bg-[#10b981]/15 text-[#10b981]",
+    title: "Your personal repository or one you have direct access to.",
+  };
+}
+
+function organisationViewerRoleFromGithub(repo: GithubRepo): OrganisationViewerRole {
+  const owner = (repo.owner_login || "").toLowerCase();
+  const viewer = (repo.viewer_login || "").toLowerCase();
+  if (owner && viewer && owner === viewer) {
+    return "owner";
+  }
+
+  const permission = (repo.viewer_permission || "").toLowerCase();
+  if (permission === "admin") return "admin";
+  if (permission === "maintain") return "maintain";
+  if (permission === "push" || permission === "write") return "write";
+  if (permission === "triage" || permission === "read") return "read";
+  return repo.is_public_search_result ? "public" : "read";
+}
+
 function mappedOrganisationReposFromGithub(items: GithubRepo[]): OrganisationRepoCandidate[] {
   return items.map((repo) => ({
     id: `github:${repo.full_name}`,
@@ -888,6 +1005,7 @@ function mappedOrganisationReposFromGithub(items: GithubRepo[]): OrganisationRep
     description: repo.description,
     isPrivate: repo.is_private,
     stars: repo.stars,
+    viewerRole: organisationViewerRoleFromGithub(repo),
   }));
 }
 
@@ -906,6 +1024,7 @@ function mappedOrganisationReposFromGitlab(items: GitlabRepo[]): OrganisationRep
     description: repo.description,
     isPrivate: repo.is_private,
     stars: repo.stars,
+    viewerRole: "write",
   }));
 }
 
@@ -924,6 +1043,7 @@ function mappedOrganisationReposFromBitbucket(items: BitbucketRepo[]): Organisat
     description: repo.description,
     isPrivate: repo.is_private,
     stars: repo.stars,
+    viewerRole: "write",
   }));
 }
 
@@ -942,6 +1062,7 @@ function mappedOrganisationReposFromAzure(items: AzureRepo[]): OrganisationRepoC
     description: repo.description,
     isPrivate: repo.is_private,
     stars: repo.stars,
+    viewerRole: "write",
   }));
 }
 
@@ -1084,6 +1205,228 @@ function isSshCloneUrl(url: string): boolean {
   return url.startsWith("git@") || url.startsWith("ssh://");
 }
 
+function stripOrganisationRepoPath(value: string): string {
+  return value
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/\.git$/i, "");
+}
+
+function organisationProviderFromHost(host: string): OrganisationProvider | "git" {
+  const normalised = host.toLowerCase().replace(/^www\./, "");
+  if (normalised === "github.com") return "github";
+  if (normalised === "gitlab.com") return "gitlab";
+  if (normalised === "bitbucket.org") return "bitbucket";
+  if (normalised === "dev.azure.com" || normalised.endsWith(".visualstudio.com")) return "azure";
+  return "git";
+}
+
+function organisationManualRepoPath(provider: OrganisationProvider | "git", rawPath: string): string {
+  const path = stripOrganisationRepoPath(rawPath);
+  // GitHub and Bitbucket web links can include /tree/main, /issues, etc.
+  // Only the first two segments identify the repository there.
+  if (provider === "github" || provider === "bitbucket") {
+    const segments = path.split("/").filter(Boolean);
+    if (segments.length >= 2) {
+      return `${segments[0]}/${segments[1]}`;
+    }
+  }
+  return path;
+}
+
+function buildOrganisationManualRepo(host: string, rawPath: string): OrganisationManualRepo | null {
+  const normalisedHost = host.toLowerCase().replace(/^www\./, "");
+  const provider = organisationProviderFromHost(normalisedHost);
+  const repoPath = organisationManualRepoPath(provider, rawPath);
+  if (!repoPath || !repoPath.includes("/")) {
+    return null;
+  }
+
+  if (provider === "azure") {
+    const base = `https://${normalisedHost}/${stripOrganisationRepoPath(repoPath)}`;
+    const cloneUrlHttps = base.endsWith(".git") ? base : `${base}.git`;
+    return {
+      id: `manual:${cloneUrlHttps.toLowerCase()}`,
+      label: repoPath,
+      provider,
+      cloneUrlHttps,
+      cloneUrlSsh: cloneUrlHttps,
+      webUrl: base,
+      isPrivate: false,
+    };
+  }
+
+  const cloneUrlHttps = `https://${normalisedHost}/${repoPath}.git`;
+  const cloneUrlSsh = `git@${normalisedHost}:${repoPath}.git`;
+  return {
+    id: `manual:${cloneUrlHttps.toLowerCase()}`,
+    label: repoPath,
+    provider,
+    cloneUrlHttps,
+    cloneUrlSsh,
+    webUrl: `https://${normalisedHost}/${repoPath}`,
+    isPrivate: false,
+  };
+}
+
+function parseOrganisationManualToken(token: string): OrganisationManualRepo | null {
+  const input = token.trim();
+  if (!input) return null;
+
+  // scp-like SSH: git@github.com:owner/repo.git
+  const scpMatch = input.match(/^(?:[\w.-]+@)([\w.-]+):(.+)$/);
+  if (scpMatch) {
+    return buildOrganisationManualRepo(scpMatch[1], scpMatch[2]);
+  }
+
+  // Full URL with a scheme (https://github.com/owner/repo, ssh://..., etc.).
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(input)) {
+    try {
+      const url = new URL(input);
+      return buildOrganisationManualRepo(url.hostname, url.pathname);
+    } catch {
+      return null;
+    }
+  }
+
+  // owner/repo shorthand defaults to GitHub.
+  if (/^[\w.-]+\/[\w.-]+$/.test(input)) {
+    return buildOrganisationManualRepo("github.com", input);
+  }
+
+  return null;
+}
+
+function parseOrganisationManualInput(raw: string): OrganisationManualRepo[] {
+  const repos: OrganisationManualRepo[] = [];
+
+  // Primary rule: one line = one repository. This lets users paste a column
+  // of links and queue them all at once, while still supporting a single line
+  // that contains several whitespace-separated links.
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+
+    const single = parseOrganisationManualToken(trimmed);
+    if (single) {
+      repos.push(single);
+      continue;
+    }
+
+    for (const token of trimmed.split(/\s+/)) {
+      const parsed = parseOrganisationManualToken(token);
+      if (parsed) repos.push(parsed);
+    }
+  }
+
+  return repos;
+}
+
+async function addOrganisationManualRepos(): Promise<void> {
+  const raw = organisationManualInput.value.trim();
+  if (!raw) {
+    organisationManualError.value = "Paste a repository URL or owner/repo path first.";
+    return;
+  }
+
+  const parsed = parseOrganisationManualInput(raw);
+  if (!parsed.length) {
+    organisationManualError.value = "Could not recognise that repository. Use a git URL, a GitHub link, or owner/repo.";
+    return;
+  }
+
+  const existing = new Set(organisationManualRepos.value.map((repo) => repo.id));
+  const added = parsed.filter((repo) => !existing.has(repo.id));
+  organisationManualRepos.value = [...organisationManualRepos.value, ...added];
+  organisationManualInput.value = "";
+  organisationManualError.value = added.length ? null : "Those repositories are already in the list.";
+
+  await nextTick();
+  organisationManualInputRef.value?.focus();
+}
+
+function removeOrganisationManualRepo(id: string): void {
+  organisationManualRepos.value = organisationManualRepos.value.filter((repo) => repo.id !== id);
+}
+
+function clearOrganisationManualRepos(): void {
+  organisationManualRepos.value = [];
+  organisationManualError.value = null;
+}
+
+function resolveOrganisationManualCloneUrl(repo: OrganisationManualRepo): string {
+  if (organisationCloneProtocol.value === "ssh" && repo.cloneUrlSsh) {
+    return repo.cloneUrlSsh;
+  }
+  return repo.cloneUrlHttps || repo.cloneUrlSsh;
+}
+
+function organisationManualToken(repo: OrganisationManualRepo): string | null {
+  if (repo.provider === "git") return null;
+  return getOrganisationProviderToken(repo.provider);
+}
+
+async function cloneOrganisationManualRepos(): Promise<void> {
+  if (!organisationManualRepos.value.length) {
+    toast.warning("Add at least one repository link first.");
+    return;
+  }
+
+  const destination = organisationDestination.value.trim();
+  if (!destination) {
+    toast.error("Choose a destination directory first.");
+    return;
+  }
+
+  rememberCloneDirectory(destination);
+  organisationManualBusy.value = true;
+  organisationManualDone.value = 0;
+  organisationManualFailed.value = 0;
+
+  const maxWorkers = Math.min(2, organisationManualRepos.value.length);
+  let pointer = 0;
+
+  const runWorker = async () => {
+    while (pointer < organisationManualRepos.value.length) {
+      const repoIndex = pointer;
+      pointer += 1;
+      const repo = organisationManualRepos.value[repoIndex];
+
+      try {
+        const cloneUrl = resolveOrganisationManualCloneUrl(repo);
+        if (!cloneUrl) {
+          throw new Error("Missing clone URL");
+        }
+        const token = isSshCloneUrl(cloneUrl) ? null : organisationManualToken(repo);
+
+        await invoke<string>("clone_repo", {
+          url: cloneUrl,
+          path: destination,
+          shallow: false,
+          token: token || null,
+        });
+      } catch {
+        organisationManualFailed.value += 1;
+      } finally {
+        organisationManualDone.value += 1;
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: maxWorkers }, () => runWorker()));
+    if (organisationManualFailed.value === 0) {
+      toast.success(`Cloned ${organisationManualDone.value} repositories.`);
+      if (organisationClearSelectionAfterClone.value) {
+        organisationManualRepos.value = [];
+      }
+    } else {
+      toast.warning(`Clone finished with failures (${organisationManualFailed.value}/${organisationManualDone.value}).`);
+    }
+  } finally {
+    organisationManualBusy.value = false;
+  }
+}
+
 async function copyOrganisationCloneUrl(repo: OrganisationRepoCandidate): Promise<void> {
   const cloneUrl = resolveOrganisationCloneUrl(repo);
   if (!cloneUrl) {
@@ -1123,6 +1466,7 @@ async function browseOrganisationDestination(): Promise<void> {
 
   if (selected && !Array.isArray(selected)) {
     organisationDestination.value = selected;
+    rememberCloneDirectory(selected);
     if (organisationRememberDestination.value) {
       localStorage.setItem(OPTIONS_ORGANISATION_DESTINATION_KEY, selected);
     }
@@ -1142,6 +1486,7 @@ async function cloneSelectedOrganisationRepos(): Promise<void> {
     return;
   }
 
+  rememberCloneDirectory(destination);
   organisationCloneBusy.value = true;
   organisationCloneDone.value = 0;
   organisationCloneFailed.value = 0;
@@ -2055,6 +2400,15 @@ onMounted(() => {
     if (savedOrganisationDestination) {
       organisationDestination.value = savedOrganisationDestination;
     }
+  }
+  if (!organisationDestination.value.trim()) {
+    // Cross-platform default instead of a hardcoded Windows-only path. Resolve
+    // asynchronously so the rest of the hydration (and its watchers) stays sync.
+    void defaultRepositoryDirectory().then((directory) => {
+      if (directory && !organisationDestination.value.trim()) {
+        organisationDestination.value = directory;
+      }
+    });
   }
 
   organisationProfiles.value = readOrganisationProfilesFromStorage();
@@ -3543,6 +3897,42 @@ watch(activePlatform, () => {
                   </div>
                 </div>
 
+                <div class="flex gap-1.5 p-1 rounded-lg bg-[var(--secondary)]/60 border border-[var(--border)]">
+                  <button
+                    type="button"
+                    class="flex-1 px-3 py-1.5 rounded text-xs font-medium transition-colors"
+                    :class="organisationCloneMode === 'search'
+                      ? 'bg-[var(--primary)] text-white'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'"
+                    @click="organisationCloneMode = 'search'"
+                  >
+                    Browse providers
+                  </button>
+                  <button
+                    type="button"
+                    class="flex-1 px-3 py-1.5 rounded text-xs font-medium transition-colors"
+                    :class="organisationCloneMode === 'links'
+                      ? 'bg-[var(--primary)] text-white'
+                      : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'"
+                    @click="organisationCloneMode = 'links'"
+                  >
+                    Paste links
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <input
+                    data-option="org-folder" v-model="organisationDestination"
+                    type="text"
+                    placeholder="Destination folder for batch clone"
+                    class="flex-1 px-3 py-2 bg-[var(--input-background)] border border-[var(--border)] rounded text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]/40"
+                  />
+                  <AppButton class="h-8 text-xs bg-[var(--secondary)] text-[var(--foreground)]" @click="browseOrganisationDestination">
+                    Browse
+                  </AppButton>
+                </div>
+
+                <template v-if="organisationCloneMode === 'search'">
                 <div data-option="org-provider" class="flex items-center gap-2 flex-wrap">
                   <button
                     v-for="provider in ['github', 'gitlab', 'bitbucket', 'azure', 'all'] as const"
@@ -3606,18 +3996,6 @@ watch(activePlatform, () => {
                   />
                 </div>
 
-                <div class="flex items-center gap-2">
-                  <input
-                    data-option="org-folder" v-model="organisationDestination"
-                    type="text"
-                    placeholder="Destination folder for batch clone"
-                    class="flex-1 px-3 py-2 bg-[var(--input-background)] border border-[var(--border)] rounded text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]/40"
-                  />
-                  <AppButton class="h-8 text-xs bg-[var(--secondary)] text-[var(--foreground)]" @click="browseOrganisationDestination">
-                    Browse
-                  </AppButton>
-                </div>
-
                 <div v-if="organisationError" class="text-[11px] text-[#ef4444]">{{ organisationError }}</div>
 
                 <div class="flex items-center justify-between">
@@ -3679,13 +4057,11 @@ watch(activePlatform, () => {
                             <div class="flex items-center gap-1.5 min-w-0">
                               <div class="text-[11px] font-medium text-[var(--foreground)] truncate">{{ repo.repoName }}</div>
                               <span
-                                class="px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wide"
-                                :class="repo.accessSource === 'connected' ? 'bg-[#10b981]/15 text-[#10b981]' : 'bg-[var(--secondary)] text-[var(--muted-foreground)]'"
+                                class="shrink-0 px-1 py-0 rounded text-[8px] uppercase tracking-wide leading-none"
+                                :class="organisationRepoBadge(repo).className"
+                                :title="organisationRepoBadge(repo).title"
                               >
-                                {{ repo.accessSource === 'connected' ? 'yours' : 'public' }}
-                              </span>
-                              <span class="px-1.5 py-0.5 rounded" :class="repo.isPrivate ? 'bg-[#ef4444]/15 text-[#ef4444]' : 'bg-[#10b981]/15 text-[#10b981]'">
-                                {{ repo.isPrivate ? 'private' : 'public' }}
+                                {{ organisationRepoBadge(repo).label }}
                               </span>
                             </div>
                             <div class="text-[10px] text-[var(--muted-foreground)] truncate">{{ repo.description || repo.fullName }}</div>
@@ -3714,6 +4090,95 @@ watch(activePlatform, () => {
                     Progress: {{ organisationCloneDone }}/{{ selectedOrganisationCount }} (failed: {{ organisationCloneFailed }})
                   </div>
                 </div>
+                </template>
+
+                <template v-else>
+                  <div class="rounded-lg border border-[var(--border)] bg-[var(--card)]/50 p-3 space-y-2">
+                    <p class="text-[11px] text-[var(--muted-foreground)]">
+                      Paste a GitHub/GitLab/Bitbucket/Azure repository link, a git URL, or <code>owner/repo</code>.
+                      Add one at a time and press Enter, or paste a column of links — each line becomes one repository.
+                    </p>
+                    <div class="flex items-start gap-2">
+                      <textarea
+                        ref="organisationManualInputRef"
+                        v-model="organisationManualInput"
+                        rows="2"
+                        data-option="org-manual-input"
+                        placeholder="https://github.com/acme/api&#10;https://github.com/acme/web&#10;acme/cli"
+                        class="flex-1 px-3 py-2 bg-[var(--input-background)] border border-[var(--border)] rounded text-xs text-[var(--foreground)] placeholder:text-[var(--muted-foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]/40 resize-none font-mono"
+                        @keydown.enter.prevent="addOrganisationManualRepos"
+                      ></textarea>
+                      <AppButton
+                        class="h-8 text-xs bg-[var(--primary)] text-white"
+                        :disabled="!organisationManualInput.trim()"
+                        @click="addOrganisationManualRepos"
+                      >
+                        Add
+                      </AppButton>
+                    </div>
+                    <div class="flex items-center justify-between gap-2">
+                      <div v-if="organisationManualError" class="text-[11px] text-[#ef4444]">{{ organisationManualError }}</div>
+                      <span v-else class="text-[10px] text-[var(--muted-foreground)]">{{ organisationManualRepos.length }} queued</span>
+                      <button
+                        v-if="organisationManualRepos.length"
+                        type="button"
+                        class="text-[10px] text-[var(--muted-foreground)] hover:text-[var(--foreground)]"
+                        @click="clearOrganisationManualRepos"
+                      >
+                        Clear all
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="border border-[var(--border)] rounded p-2.5 max-h-[280px] overflow-y-auto bg-[var(--card)]/50">
+                    <div v-if="!organisationManualRepos.length" class="text-[11px] text-[var(--muted-foreground)] py-2">
+                      No repositories queued yet. Paste a link above and press Add or Enter.
+                    </div>
+                    <div v-else class="space-y-2">
+                      <div
+                        v-for="repo in organisationManualRepos"
+                        :key="repo.id"
+                        class="flex items-center justify-between gap-2 border border-[var(--border)] rounded p-2 bg-[var(--background)]/55"
+                      >
+                        <div class="min-w-0">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="text-[11px] font-medium text-[var(--foreground)] truncate">{{ repo.label }}</span>
+                            <span class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[9px] uppercase tracking-wide text-[var(--muted-foreground)]">{{ repo.provider }}</span>
+                          </div>
+                          <div class="text-[10px] text-[var(--muted-foreground)] truncate">{{ resolveOrganisationManualCloneUrl(repo) }}</div>
+                        </div>
+                        <button
+                          type="button"
+                          class="text-[10px] px-2 py-1 rounded bg-[#ef4444]/20 text-[#ef4444] shrink-0"
+                          @click="removeOrganisationManualRepo(repo.id)"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <select
+                      v-model="organisationCloneProtocol"
+                      class="px-2.5 py-2 text-[11px] rounded bg-[var(--input-background)] border border-[var(--border)] text-[var(--foreground)] focus:outline-none focus:ring-1 focus:ring-[var(--ring)]"
+                    >
+                      <option value="https">Clone via HTTPS</option>
+                      <option value="ssh">Clone via SSH</option>
+                    </select>
+                    <AppButton
+                      class="h-8 text-xs bg-[#10b981] text-white"
+                      :disabled="organisationManualBusy || organisationManualRepos.length === 0"
+                      @click="cloneOrganisationManualRepos"
+                    >
+                      <Loader2 v-if="organisationManualBusy" class="w-3.5 h-3.5 mr-1 animate-spin" />
+                      Clone all ({{ organisationManualRepos.length }})
+                    </AppButton>
+                    <div class="text-[10px] text-[var(--muted-foreground)]" v-if="organisationManualBusy">
+                      Progress: {{ organisationManualDone }}/{{ organisationManualRepos.length }} (failed: {{ organisationManualFailed }})
+                    </div>
+                  </div>
+                </template>
               </div>
 
               <div class="border border-[var(--border)] rounded-lg p-3.5 bg-[var(--popover)]/50 space-y-3">

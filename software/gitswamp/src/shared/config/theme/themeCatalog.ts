@@ -21,6 +21,7 @@ export type AppPalettePreference =
   | "default"
   | "default-light"
   | "github-dark"
+  | "eva-dark"
   | "graphite-gray"
   | "dark-red"
   | "emerald-night"
@@ -88,6 +89,7 @@ export const APP_THEME_OPTIONS: AppThemeOption[] = [
   { id: "swamp", label: "Swamp", mode: "dark", group: "dark" },
   { id: "default", label: "Default Dark", mode: "dark", group: "dark" },
   { id: "github-dark", label: "GitHub Dark", mode: "dark", group: "dark" },
+  { id: "eva-dark", label: "Eva Dark", mode: "dark", group: "dark" },
   { id: "graphite-gray", label: "Graphite Gray", mode: "dark", group: "dark" },
   { id: "dark-red", label: "Dark Red", mode: "dark", group: "dark" },
   { id: "emerald-night", label: "Emerald Night", mode: "dark", group: "dark" },

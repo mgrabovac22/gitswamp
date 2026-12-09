@@ -25,4 +25,5 @@ pub mod updates;
 pub mod worktrees;
 
 #[cfg(test)]
+#[path = "../../../tests/rust/unit/commands/workflow_tests.rs"]
 mod workflow_tests;

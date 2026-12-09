@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use crate::models::{CommitFileInfo, StashInfo};
 use crate::repositories::git_repository::GitRepository;
 
+#[path = "stash_service_selection.rs"]
 mod selection;
 
 pub struct StashService;

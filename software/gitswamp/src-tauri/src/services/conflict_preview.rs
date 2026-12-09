@@ -217,5 +217,5 @@ pub fn preview(path: &str, file_path: &str) -> Result<Option<ConflictPreviewFile
 }
 
 #[cfg(test)]
-#[path = "conflict_preview_tests.rs"]
+#[path = "../../../tests/rust/unit/services/conflict_preview_tests.rs"]
 mod tests;

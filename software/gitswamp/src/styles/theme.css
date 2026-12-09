@@ -90,6 +90,7 @@
   --graph-message-opacity: 0.85;
 }
 html.light {
+  color-scheme: light;
   --swamp-deep: #f4f6f9;
   --swamp-dark: #e8ecf2;
   --swamp-moss: #d8dfe8;
@@ -2962,6 +2963,57 @@ html.light .shadow-2xl {
     color-scheme: light;
     background-color: var(--input-background);
     color: var(--foreground);
+  }
+
+  /*
+   * Native checkbox/radio controls inherit the OS colour scheme. The app pins
+   * :root to dark, so in light mode unchecked controls rendered as dark boxes
+   * with a low-contrast border. Forcing the light scheme (and the theme accent)
+   * keeps them clearly visible against light surfaces everywhere.
+   */
+  input[type="checkbox"],
+  input[type="radio"] {
+    accent-color: var(--primary);
+  }
+
+  html.light input[type="checkbox"],
+  html.light input[type="radio"] {
+    color-scheme: light;
+    accent-color: var(--primary);
+  }
+
+  /*
+   * Commit graph context menus are teleported to <body>, outside .commit-scroll,
+   * so they never received the commit font-scale overrides. This variable is
+   * kept in sync with those rules below and lets the menu text match the commit
+   * message size the user selected.
+   */
+  html.font-scale-tiny {
+    --commit-message-font-size: 10px;
+  }
+  html.font-scale-small {
+    --commit-message-font-size: 11px;
+  }
+  html.font-scale-medium {
+    --commit-message-font-size: 12px;
+  }
+  html.font-scale-largest {
+    --commit-message-font-size: 13px;
+  }
+  html.font-scale-huge {
+    --commit-message-font-size: 14px;
+  }
+  html.font-scale-xlarge {
+    --commit-message-font-size: 15px;
+  }
+  html.font-scale-xxlarge {
+    --commit-message-font-size: 16px;
+  }
+  html.font-scale-xxxlarge {
+    --commit-message-font-size: 17px;
+  }
+  html.font-scale-xxxxlarge {
+    --commit-message-font-size: 18px;
   }
 
   html.font-scale-tiny .commit-scroll .text-\[9px\] {

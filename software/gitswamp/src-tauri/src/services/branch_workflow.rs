@@ -1203,5 +1203,5 @@ pub fn execute(
 }
 
 #[cfg(test)]
-#[path = "branch_workflow_tests.rs"]
+#[path = "../../../tests/rust/unit/services/branch_workflow_tests.rs"]
 mod tests;

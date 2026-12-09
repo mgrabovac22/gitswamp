@@ -79,7 +79,7 @@ jobs:
       - run: npm ci
 
       - name: Test updater, stash and packaging contracts
-        run: node --test tests/linuxUpdates.test.mjs tests/macosPackaging.test.mjs tests/releaseVersion.test.mjs tests/stashActions.test.mjs
+        run: node --test tests/node/packaging/linuxUpdates.test.mjs tests/node/packaging/macosPackaging.test.mjs tests/node/packaging/releaseVersion.test.mjs tests/node/features/stashActions.test.mjs
 
       - name: Require updater signing key
         shell: bash

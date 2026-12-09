@@ -19,5 +19,6 @@ pub struct GithubRepo {
     pub owner_login: String,
     pub owner_type: String,
     pub viewer_login: String,
+    pub viewer_permission: String,
     pub is_public_search_result: bool,
 }

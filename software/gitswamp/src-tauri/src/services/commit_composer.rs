@@ -8,6 +8,7 @@ mod snapshot;
 mod verification;
 
 #[cfg(test)]
+#[path = "../../../tests/rust/unit/services/commit_composer_tests.rs"]
 mod tests;
 
 use std::{collections::HashSet, path::Path, sync::Mutex};

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::repositories::git_repository::GitRepository;
 
+#[path = "interactive_rebase_amend.rs"]
 pub mod amend;
 
 static REBASE: Mutex<()> = Mutex::new(());

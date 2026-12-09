@@ -40,8 +40,52 @@ impl IntegrationService {
             owner_login: item["owner"]["login"].as_str().unwrap_or("").to_string(),
             owner_type: item["owner"]["type"].as_str().unwrap_or("User").to_string(),
             viewer_login: viewer_login.to_string(),
+            viewer_permission: Self::github_viewer_permission(item),
             is_public_search_result,
         })
+    }
+
+    /// Derives the viewer's effective permission from the GitHub API payload.
+    /// `/user/repos` returns a `permissions` object and/or `role_name`, while
+    /// search results may only include `permissions`. The value lets the UI
+    /// rank repositories the user owns, administers, or contributes to first.
+    fn github_viewer_permission(item: &serde_json::Value) -> String {
+        let permissions = &item["permissions"];
+        if permissions["admin"].as_bool().unwrap_or(false) {
+            return "admin".to_string();
+        }
+        if permissions["maintain"].as_bool().unwrap_or(false) {
+            return "maintain".to_string();
+        }
+        if permissions["push"].as_bool().unwrap_or(false) {
+            return "push".to_string();
+        }
+        if permissions["triage"].as_bool().unwrap_or(false) {
+            return "triage".to_string();
+        }
+        if permissions["pull"].as_bool().unwrap_or(false) {
+            return "read".to_string();
+        }
+
+        match item["role_name"].as_str().unwrap_or("").to_lowercase().as_str() {
+            "admin" => "admin".to_string(),
+            "maintain" => "maintain".to_string(),
+            "write" => "push".to_string(),
+            "triage" => "triage".to_string(),
+            "read" => "read".to_string(),
+            _ => String::new(),
+        }
+    }
+
+    fn github_permission_rank(repo: &GithubRepo) -> u8 {
+        match repo.viewer_permission.as_str() {
+            "admin" => 0,
+            "maintain" => 1,
+            "push" => 2,
+            "triage" => 3,
+            "read" => 4,
+            _ => 5,
+        }
     }
 
     fn github_repo_matches_query(item: &serde_json::Value, query: &str) -> bool {
@@ -328,6 +372,9 @@ impl IntegrationService {
         repos.sort_by(|left, right| {
             left.is_public_search_result
                 .cmp(&right.is_public_search_result)
+                .then_with(|| {
+                    Self::github_permission_rank(left).cmp(&Self::github_permission_rank(right))
+                })
                 .then_with(|| left.full_name.cmp(&right.full_name))
         });
         Ok(repos)
@@ -2202,7 +2249,7 @@ impl IntegrationService {
 }
 
 #[cfg(test)]
-#[path = "integration_service_regression_tests.rs"]
+#[path = "../../../tests/rust/unit/services/integration_service_regression_tests.rs"]
 mod regression;
 
 #[cfg(test)]
