@@ -13,7 +13,6 @@ import {
 import {
   createEmptyCookie,
   createEmptyExtractor,
-  createHeaderDocument,
   keyValue,
   serializeExportBundle,
 } from "@/features/repository/http-client/httpClient.utils";

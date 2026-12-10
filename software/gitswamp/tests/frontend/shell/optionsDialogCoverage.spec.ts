@@ -45,6 +45,15 @@ const gitState = {
     azure: "aztok",
     "azure-domain": "dev.azure.com/myorg",
   }),
+  error: ref<string | null>(null),
+  // Token writes go through the same Tauri command the real composable uses.
+  saveProviderToken: async (provider: string, token: string) => {
+    await invoke("save_provider_token", { provider, token });
+  },
+  deleteProviderToken: async (provider: string) => {
+    await invoke("delete_provider_token", { provider });
+  },
+  reloadAuthTokens: async () => {},
 };
 vi.mock("@/domain/git/UseGit", () => ({ useGit: () => gitState }));
 
@@ -91,9 +100,11 @@ beforeEach(() => {
   toast.error.mockReset();
   toast.warning.mockReset();
   toast.info.mockReset();
+  updateVisible.value = false;
   gitState.gitPath.value = "C:/Program Files/Git/bin/git.exe";
   gitState.githubToken.value = "";
   gitState.githubUser.value = null;
+  gitState.error.value = null;
   gitState.providerTokens.value = {
     github: "",
     gitlab: "glpat",
@@ -121,7 +132,7 @@ beforeEach(() => {
       delete_github_token: null,
       save_provider_token: null,
       delete_provider_token: null,
-      test_bitbucket_token: { username: "bbuser", display_name: "BB User" },
+      verify_bitbucket_token: { username: "bbuser", display_name: "BB User" },
       generate_and_add_github_ssh_key: "ok",
       add_existing_github_ssh_key: "ok",
       delete_github_ssh_key: null,
@@ -158,6 +169,7 @@ describe("OptionsDialog coverage", () => {
     await wrapper.get('button[aria-label="Clear settings search"]').trigger("click");
     expect((search.element as HTMLInputElement).value).toBe("");
 
+    updateVisible.value = true;
     await byText(wrapper, "button", "Updates").trigger("click");
     expect(wrapper.find('[data-testid="update-panel"]').exists()).toBe(true);
     await byText(wrapper, "button", "Integrations").trigger("click");
@@ -177,9 +189,9 @@ describe("OptionsDialog coverage", () => {
     await byText(wrapper, "button", "Download").trigger("click");
     expect(openLink).toHaveBeenCalled();
 
-    await byText(wrapper, "button", "Install with winget").trigger("click");
+    await byText(wrapper, "button", "Install Git").trigger("click");
     await flushPromises();
-    expect(command).toHaveBeenCalledWith("install_git_windows");
+    expect(command).toHaveBeenCalledWith("install_git");
     expect(toast.success).toHaveBeenCalled();
 
     await switchByLabel(wrapper, "Enable background auto-fetch").trigger("click");
@@ -196,10 +208,12 @@ describe("OptionsDialog coverage", () => {
     const wrapper = mountDialog({ initialSection: "preferences" });
     await flushPromises();
 
-    await byText(wrapper, "button", "Dark").trigger("click");
+    await switchByLabel(wrapper, "Dark or light mode").trigger("click");
+    await flushPromises();
     expect(localStorage.getItem("gitswamp-theme-mode")).toBe("light");
-    await wrapper.get("select").setValue("solarized-light");
-    expect(localStorage.getItem("gitswamp-theme-palette")).toBe("solarized-light");
+    await wrapper.get("select").setValue("github-light");
+    await flushPromises();
+    expect(localStorage.getItem("gitswamp-theme-palette")).toBe("github-light");
 
     const sliders = wrapper.findAll('input[type="range"]');
     await sliders[0].setValue("22");
@@ -273,7 +287,7 @@ describe("OptionsDialog coverage", () => {
     await wrapper.get('input[data-option="visualise"]').setValue(true);
     expect(localStorage.getItem("gitswamp-visualise-operations")).toBe("true");
 
-    const saved = localStorage.getItem("gitswamp-background-maintenance");
+    const saved = localStorage.getItem("gitswamp-background-maintenance-settings");
     expect(saved).toBeTruthy();
     expect(saved).toContain("intervalMinutes");
   });
@@ -286,7 +300,10 @@ describe("OptionsDialog coverage", () => {
     await byText(wrapper, "button", "GitLab").trigger("click");
     expect(wrapper.find('[data-option="gitlab-token"]').exists()).toBe(true);
     await wrapper.get('input[placeholder="GitLab personal access token"]').setValue("gl-new");
-    await byText(wrapper, "button", "Save").trigger("click");
+    // GitLab is already connected in the fixture, so the save button reads "Replace".
+    const gitlabSave = wrapper.findAll("button").find((b) => b.text() === "Save" || b.text() === "Replace");
+    expect(gitlabSave).toBeTruthy();
+    await gitlabSave!.trigger("click");
     await flushPromises();
     expect(command).toHaveBeenCalledWith("save_provider_token", expect.objectContaining({ provider: "gitlab", token: "gl-new" }));
 
@@ -307,57 +324,76 @@ describe("OptionsDialog coverage", () => {
     expect(testBtn).toBeTruthy();
     await testBtn!.trigger("click");
     await flushPromises();
-    expect(command).toHaveBeenCalledWith("test_bitbucket_token", expect.anything());
+    expect(command).toHaveBeenCalledWith("verify_bitbucket_token", expect.objectContaining({ token: "bbtok" }));
 
-    // Organisations search and clone
+    // Organisations: GitHub is not connected in this fixture, so the search starts on a connected provider.
     await byText(wrapper, "button", "Organisations").trigger("click");
-    expect(wrapper.text()).toContain("Organisation Repositories");
-    await wrapper.get('input[data-option="org-search"]').setValue("acme");
-    await byText(wrapper, "button", "Search").trigger("click");
     await flushPromises();
-    expect(command).toHaveBeenCalledWith("search_github_repos", expect.anything());
-    expect(wrapper.text()).toContain("acme/api");
+    expect(wrapper.text()).toContain("Organisation Repositories");
+    await wrapper.get('[data-tab="search"]').trigger("click");
+    await wrapper.get('input[data-testid="org-search-input"]').setValue("acme");
+    await wrapper.get('input[data-testid="org-search-input"]').trigger("keydown", { key: "Enter" });
+    await flushPromises();
+    expect(command).toHaveBeenCalledWith("search_gitlab_repos", expect.objectContaining({ query: "acme" }));
+    expect(command).not.toHaveBeenCalledWith("search_github_repos", expect.anything());
+
+    // Connecting GitHub enables its chip; search, filter, select and clone from it.
+    gitState.providerTokens.value = { ...gitState.providerTokens.value, github: "ghp_test" };
+    await flushPromises();
+    const githubChip = wrapper.findAll('[data-option="org-provider"] button').find((b) => b.text() === "GitHub");
+    expect(githubChip?.attributes("disabled")).toBeUndefined();
+    await githubChip!.trigger("click");
+    await flushPromises();
+    await wrapper.get('input[data-testid="org-search-input"]').setValue("acme");
+    const searchButton = wrapper.findAll("button").find((b) => b.text() === "Search");
+    expect(searchButton).toBeTruthy();
+    await searchButton!.trigger("click");
+    await flushPromises();
+    expect(command).toHaveBeenCalledWith("search_github_repos", expect.objectContaining({ query: "acme", includePublic: true }));
+    expect(wrapper.text()).toContain("acme");
+    expect(wrapper.text()).toContain("api");
 
     await wrapper.get('input[data-option="org-filter"]').setValue("api");
-    const checks = wrapper.findAll('input[type="checkbox"]');
-    for (const c of checks.slice(0, 2)) await c.setValue(true).catch(() => {});
+    const checks = wrapper.findAll('input[type="checkbox"][aria-label^="Select "]');
+    expect(checks.length).toBeGreaterThan(0);
+    await checks[0].setValue(true);
 
     dialogOpen.mockResolvedValueOnce("C:/tmp/repos");
-    const browse = wrapper.findAll("button").find((b) => b.text() === "Browse");
-    if (browse) {
-      await browse.trigger("click");
-      await flushPromises();
-    }
+    await wrapper.findAll("button").find((b) => b.text() === "Browse")!.trigger("click");
+    await flushPromises();
+    expect((wrapper.get('input[data-option="org-folder"]').element as HTMLInputElement).value).toBe("C:/tmp/repos");
 
-    const clone = wrapper.findAll("button").find((b) => b.text().includes("Clone selected"));
-    if (clone) {
-      await clone.trigger("click");
-      await flushPromises();
-    }
+    const clone = wrapper.findAll("button").find((b) => b.text().includes("Clone selected (1)"));
+    expect(clone).toBeTruthy();
+    await clone!.trigger("click");
+    await flushPromises();
+    expect(command).toHaveBeenCalledWith("clone_repo", expect.objectContaining({ path: expect.stringContaining("C:/tmp/repos") }));
 
-    const saveSearch = wrapper.findAll("button").find((b) => b.text().includes("Save search"));
-    if (saveSearch) {
-      await saveSearch.trigger("click");
-      await flushPromises();
-    }
+    await wrapper.findAll("button").find((b) => b.text().includes("Save search"))!.trigger("click");
+    await flushPromises();
+    expect(localStorage.getItem("gitswamp-organisation-profiles")).toContain("acme");
   });
 
-  it("queues pasted repository links one per line in the manual clone mode", async () => {
+  it("queues pasted repository links one row at a time in the paste links tab", async () => {
     const wrapper = mountDialog({ initialSection: "organisations" });
     await flushPromises();
 
-    await byText(wrapper, "button", "Paste links").trigger("click");
+    await wrapper.get('[data-tab="links"]').trigger("click");
 
-    const input = wrapper.get('textarea[data-option="org-manual-input"]');
-    await input.setValue(
-      [
-        "https://github.com/acme/api",
-        "https://github.com/acme/web/tree/main",
-        "acme/cli",
-        "git@github.com:acme/daemon.git",
-      ].join("\n"),
-    );
-    await byText(wrapper, "button", "Add").trigger("click");
+    const first = wrapper.get('input[data-option="org-manual-input"]');
+    await first.setValue("https://github.com/acme/api/");
+    await first.trigger("keydown", { key: "Enter" });
+    await flushPromises();
+
+    let rows = wrapper.findAll('ol[aria-label="Repository links"] input');
+    expect(rows).toHaveLength(2);
+    await rows[1].setValue("https://github.com/acme/web/tree/main");
+    await byText(wrapper, "button", "Add another link").trigger("click");
+    rows = wrapper.findAll('ol[aria-label="Repository links"] input');
+    await rows[2].setValue("acme/cli");
+    await byText(wrapper, "button", "Add another link").trigger("click");
+    rows = wrapper.findAll('ol[aria-label="Repository links"] input');
+    await rows[3].setValue("git@github.com:acme/daemon.git");
     await flushPromises();
 
     const text = wrapper.text();
@@ -365,12 +401,10 @@ describe("OptionsDialog coverage", () => {
     expect(text).toContain("acme/web");
     expect(text).toContain("acme/cli");
     expect(text).toContain("acme/daemon");
-    expect(text).toContain("4 queued");
-    // The input is cleared after the batch is queued.
-    expect((input.element as HTMLTextAreaElement).value).toBe("");
+    expect(text).toContain("4 ready");
+    expect(text).toContain("Clone 4 repositories");
 
-    const remove = wrapper.findAll("button").filter((b) => b.text() === "Remove")[0];
-    await remove.trigger("click");
-    expect(wrapper.text()).toContain("3 queued");
+    await wrapper.get('button[aria-label="Remove link 4"]').trigger("click");
+    expect(wrapper.text()).toContain("3 ready");
   });
 });

@@ -98,12 +98,25 @@ function child(wrapper: ReturnType<typeof mountWorkspace>["wrapper"], name: stri
   return found;
 }
 
+/**
+ * Everything the workspace passes to a child. Panels loaded with defineAsyncComponent are
+ * stubbed without declared props, so their values arrive as (kebab-case) attrs; non-prop
+ * bindings such as `style` are attrs as well.
+ */
+function passedProps(found: ReturnType<typeof child>): Record<string, unknown> {
+  const attrs = Object.fromEntries(
+    Object.entries(found.vm.$attrs).map(([key, value]) => [key.replace(/-([a-z])/g, (_, letter: string) => letter.toUpperCase()), value]),
+  );
+  return { ...attrs, ...found.props() };
+}
+
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem("gitswamp-destructive-undo-enabled", "false");
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   localStorage.clear();
   document.body.style.cursor = "";
   document.body.style.userSelect = "";
@@ -111,10 +124,10 @@ afterEach(() => {
 
 describe("RepositoryWorkspace coverage", () => {
   it("wires graph mode, details visibility and computed commit props", async () => {
-    const { wrapper, git } = mountWorkspace(git => {
+    const { wrapper } = mountWorkspace(git => {
+      git.commits.value = [commit(headSha, ["main", "origin/main"]), commit(rootSha, [])];
       git.selectedCommit.value = git.commits.value[0]!;
       git.selectedCommits.value = [git.commits.value[0]!];
-      git.viewingWorkingChanges = undefined;
       git.stagedFiles.value = [file("src/a.ts")];
       git.unstagedFiles.value = [
         file("src/new.ts", "??", false),
@@ -123,15 +136,15 @@ describe("RepositoryWorkspace coverage", () => {
       ];
     }, { viewingWorkingChanges: true });
 
-    expect(wrapper.get('[title="Resize sidebar"]').exists()).toBe(true);
+    expect(wrapper.find('[title="Resize sidebar"]').exists()).toBe(true);
     const details = child(wrapper, "CommitDetails");
-    expect(details.props("isWorkingChanges")).toBe(true);
-    expect(details.props("canAmendSelectedCommit")).toBe(true);
-    expect(details.props("headCommitPublished")).toBe(true);
+    expect(passedProps(details).isWorkingChanges).toBe(true);
+    expect(passedProps(details).canAmendSelectedCommit).toBe(true);
+    expect(passedProps(details).headCommitPublished).toBe(true);
 
-    expect(child(wrapper, "CommitGraph").props("hasWorkingChanges")).toBe(true);
-    expect(child(wrapper, "TerminalPanel").exists()).toBe(false);
-    expect(child(wrapper, "LogsPanel").exists()).toBe(false);
+    expect(passedProps(child(wrapper, "CommitGraph")).hasWorkingChanges).toBe(true);
+    expect(wrapper.findComponent({ name: "TerminalPanel" }).exists()).toBe(false);
+    expect(wrapper.findComponent({ name: "LogsPanel" }).exists()).toBe(false);
 
     await wrapper.get('[title="Collapse panel"]').trigger("click");
     expect(wrapper.emitted("update:detailsPanelCollapsed")).toEqual([[true]]);
@@ -146,7 +159,7 @@ describe("RepositoryWorkspace coverage", () => {
     expect(wrapper.findComponent({ name: "CommitDetails" }).exists()).toBe(false);
 
     await wrapper.setProps({ viewingStash: true });
-    expect(child(wrapper, "CommitDetails").props("isStash")).toBe(true);
+    expect(passedProps(child(wrapper, "CommitDetails")).isStash).toBe(true);
 
     await wrapper.setProps({ viewingStash: false, historyViewMode: "galaxy" });
     expect(wrapper.findComponent({ name: "CommitDetails" }).exists()).toBe(false);
@@ -168,7 +181,7 @@ describe("RepositoryWorkspace coverage", () => {
 
     await wrapper.setProps({ historyViewMode: "city" });
     const city = child(wrapper, "RepositoryCityPanel");
-    expect(city.props("workingFilePaths")).toEqual([]);
+    expect(passedProps(city).workingFilePaths).toEqual([]);
     city.vm.$emit("open-file", { path: "src/a.ts", sha: rootSha });
     city.vm.$emit("close");
     expect(wrapper.emitted("openDiffViewer")).toEqual([[{ path: "src/a.ts", sha: rootSha, staged: false }]]);
@@ -189,8 +202,8 @@ describe("RepositoryWorkspace coverage", () => {
 
     await wrapper.setProps({ historyViewMode: "remote-insights", selectedIssue: { number: 7 } as never, selectedPullRequest: { number: 9 } as never });
     const insights = child(wrapper, "RemoteInsightsPanel");
-    expect(insights.props("mode")).toBe("pull-request-detail");
-    expect(insights.props("remoteName")).toBe("origin");
+    expect(passedProps(insights).mode).toBe("pull-request-detail");
+    expect(passedProps(insights).remoteName).toBe("origin");
     insights.vm.$emit("create-pull-request", { title: "PR" });
     insights.vm.$emit("create-issue", { title: "Issue" });
     insights.vm.$emit("close");
@@ -204,8 +217,8 @@ describe("RepositoryWorkspace coverage", () => {
       rescuingLostCommitSha: rootSha, remoteInsightsMode: "issue-create",
     });
     const lost = child(wrapper, "LostFoundPanel");
-    expect(lost.props("loading")).toBe(true);
-    expect(lost.props("rescuingSha")).toBe(rootSha);
+    expect(passedProps(lost).loading).toBe(true);
+    expect(passedProps(lost).rescuingSha).toBe(rootSha);
     lost.vm.$emit("refresh");
     lost.vm.$emit("rescue", { sha: rootSha, branchName: "recovered" });
     lost.vm.$emit("open-diff", { path: "src/x.ts", sha: rootSha });
@@ -232,7 +245,7 @@ describe("RepositoryWorkspace coverage", () => {
     expect(git.runFastScript).toHaveBeenNthCalledWith(3, "shell", "echo three", "three");
 
     await wrapper.setProps({ historyViewMode: "remote-insights" });
-    expect(child(wrapper, "RemoteInsightsPanel").props("mode")).toBe("issue-create");
+    expect(passedProps(child(wrapper, "RemoteInsightsPanel")).mode).toBe("issue-create");
   });
 
   it("renders the diff viewer and conflict resolver ahead of history panels", async () => {
@@ -242,7 +255,7 @@ describe("RepositoryWorkspace coverage", () => {
     });
     expect(wrapper.findComponent({ name: "CommitGraph" }).exists()).toBe(false);
     const diff = child(wrapper, "FileDiffViewer");
-    expect(diff.props()).toMatchObject({ filePath: "src/a.ts", commitSha: rootSha, staged: true, fallbackStatus: "renamed", fallbackOldPath: "src/old.ts" });
+    expect(passedProps(diff)).toMatchObject({ filePath: "src/a.ts", commitSha: rootSha, staged: true, fallbackStatus: "renamed", fallbackOldPath: "src/old.ts" });
     diff.vm.$emit("refresh");
     expect(git.refreshStatus).toHaveBeenCalled();
     diff.vm.$emit("close");
@@ -250,7 +263,7 @@ describe("RepositoryWorkspace coverage", () => {
 
     await wrapper.setProps({ showDiffViewer: false, historyViewMode: "conflict-resolve", conflictResolverPath: "src/conflict.ts" });
     const resolver = child(wrapper, "ConflictResolver");
-    expect(resolver.props()).toMatchObject({ repoPath: "/work/repo", filePath: "src/conflict.ts", embedded: true });
+    expect(passedProps(resolver)).toMatchObject({ repoPath: "/work/repo", filePath: "src/conflict.ts", embedded: true });
     resolver.vm.$emit("resolved");
     resolver.vm.$emit("close");
     expect(wrapper.emitted("conflictResolved")).toHaveLength(1);
@@ -266,8 +279,8 @@ describe("RepositoryWorkspace coverage", () => {
 
     await wrapper.setProps({ historyViewMode: "branch-workspace", removedWorktree: { path: "/work/old" } });
     const workspace = child(wrapper, "BranchWorkspaceView");
-    expect(workspace.props("request")).toEqual({ branchRef: "refs/heads/topic" });
-    expect(workspace.props("removedWorktree")).toEqual({ path: "/work/old" });
+    expect(passedProps(workspace).request).toEqual({ branchRef: "refs/heads/topic" });
+    expect(passedProps(workspace).removedWorktree).toEqual({ path: "/work/old" });
     workspace.vm.$emit("open-repository", { path: "/work/other", branch: "topic" });
     workspace.vm.$emit("remove-worktree", { path: "/work/old", force: false });
     workspace.vm.$emit("busy-change", true);
@@ -276,12 +289,13 @@ describe("RepositoryWorkspace coverage", () => {
     expect(wrapper.emitted("openWorkspaceRepository")).toHaveLength(1);
     expect(wrapper.emitted("removeWorkspaceWorktree")).toHaveLength(1);
     expect(wrapper.emitted("workspaceBusy")).toEqual([[true]]);
-    expect(child(wrapper, "BranchWorkspaceView").props("request")).toBeNull();
+    await nextTick();
+    expect(passedProps(child(wrapper, "BranchWorkspaceView")).request).toBeNull();
     expect(wrapper.emitted("setHistoryView")).toContainEqual(["graph"]);
 
     git.repoPath.value = "/work/second";
     await nextTick();
-    expect(wrapper.findComponent({ name: "RepositorySidebar" }).props("repoPath")).toBe("/work/second");
+    expect(passedProps(child(wrapper, "BranchWorkspaceView")).repoPath).toBe("/work/second");
   });
 
   it("forwards sidebar branch, stash, issue, gist and tracking actions", async () => {
@@ -458,11 +472,11 @@ describe("RepositoryWorkspace coverage", () => {
     await nextTick();
     expect(wrapper.emitted("selectWorkingChanges")).toHaveLength(1);
     expect(wrapper.emitted("update:detailsPanelCollapsed")).toContainEqual([false]);
-    expect(child(wrapper, "CommitGraph").props("amendModeActive")).toBe(true);
+    expect(passedProps(child(wrapper, "CommitGraph")).amendModeActive).toBe(true);
 
     graph.vm.$emit("set-amend-mode", false);
     await nextTick();
-    expect(child(wrapper, "CommitGraph").props("amendModeActive")).toBe(false);
+    expect(passedProps(child(wrapper, "CommitGraph")).amendModeActive).toBe(false);
 
     graph.vm.$emit("jump-to-search-result", rootSha);
     await flushPromises();
@@ -476,7 +490,7 @@ describe("RepositoryWorkspace coverage", () => {
 
     git.repoPath.value = "/work/next";
     await nextTick();
-    expect(child(wrapper, "RepositorySidebar").props("repoPath")).toBe("/work/next");
+    expect(passedProps(child(wrapper, "RepositorySidebar")).repoPath).toBe("/work/next");
   });
 
   it("forwards commit detail actions, commit results and refresh", async () => {
@@ -591,7 +605,7 @@ describe("RepositoryWorkspace coverage", () => {
     child(wrapper, "CommitDetails").vm.$emit("start-manual-bisect", "bad0000");
     await nextTick();
     const overlay = child(wrapper, "ManualBisectOverlay");
-    expect(overlay.props("session")).toMatchObject({ phase: "select-good", badSha: "bad0000" });
+    expect(passedProps(overlay).session).toMatchObject({ phase: "select-good", badSha: "bad0000" });
 
     overlay.vm.$emit("select-manual-bisect-good", "good000");
     await flushPromises();
@@ -603,16 +617,19 @@ describe("RepositoryWorkspace coverage", () => {
   });
 
   it("closes the details panel when a merge operation starts and loads working changes", async () => {
-    const { wrapper, git } = mountWorkspace(git => {
+    const { wrapper } = mountWorkspace(git => {
       git.repositoryOperation.value = { kind: "merge", message: "conflicts" };
     });
     await nextTick();
     expect(wrapper.emitted("selectWorkingChanges")).toHaveLength(1);
     expect(wrapper.emitted("update:detailsPanelCollapsed")).toEqual([[false]]);
-    expect(child(wrapper, "CommitDetails").props("isWorkingChanges")).toBe(true);
+    expect(passedProps(child(wrapper, "CommitDetails")).isWorkingChanges).toBe(true);
   });
 
   it("wires terminal, logs, refresh and resize controls", async () => {
+    // happy-dom has no layout. The terminal may grow to 70% of the workspace column, and the
+    // height is clamped on mount, so the column needs a real height before mounting.
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
     const { wrapper, git } = mountWorkspace(git => {
       git.terminalOutput.value = "ready";
       git.stagedFiles.value = [file("src/a.ts")];
@@ -621,7 +638,7 @@ describe("RepositoryWorkspace coverage", () => {
     }, { showTerminal: true, showLogsPanel: true, terminalAllowAll: true, appLogs: ["app"], userLogs: ["user"], errorLogs: ["error"] });
 
     const terminal = child(wrapper, "TerminalPanel");
-    expect(terminal.props()).toMatchObject({
+    expect(passedProps(terminal)).toMatchObject({
       output: "ready", repoPath: "/work/repo", allowAllCommands: true,
       stagedFileCount: 1, unstagedFileCount: 1, untrackedFileCount: 1, conflictFileCount: 1,
       style: { height: "240px" },
@@ -636,7 +653,7 @@ describe("RepositoryWorkspace coverage", () => {
     child(wrapper, "LogsPanel").vm.$emit("close");
     expect(wrapper.emitted("update:showLogsPanel")).toEqual([[false]]);
 
-    expect(wrapper.get(".flex-1.flex.overflow-hidden").attributes("style")).toContain("height: calc(100% - 240px)");
+    expect(wrapper.get(".flex-1.flex.overflow-hidden:not(.relative):not(.flex-col)").attributes("style")).toContain("height: calc(100% - 240px)");
 
     const sidebarHandle = wrapper.get('[title="Resize sidebar"]');
     await sidebarHandle.trigger("mousedown", { clientX: 300 });
@@ -648,7 +665,9 @@ describe("RepositoryWorkspace coverage", () => {
     await terminalHandle.trigger("mousedown", { clientY: 300 });
     window.dispatchEvent(new MouseEvent("mousemove", { clientY: 100 }));
     window.dispatchEvent(new MouseEvent("mouseup", { clientY: 100 }));
-    expect(terminal.props("style")).toEqual({ height: "440px" });
+    await nextTick();
+    expect(passedProps(terminal).style).toEqual({ height: "440px" });
+    expect(localStorage.getItem("gitswamp-terminal-height")).toBe("440");
 
     await wrapper.setProps({ detailsPanelCollapsed: false, viewingWorkingChanges: true });
     const detailsHandle = wrapper.get('[title="Resize details panel"]');
@@ -666,13 +685,14 @@ describe("RepositoryWorkspace coverage", () => {
   it("keeps details hidden while collapsed and reacts to amend-mode model updates", async () => {
     const { wrapper } = mountWorkspace(git => {
       git.selectedCommit.value = git.commits.value[0]!;
+      git.selectedCommits.value = [git.commits.value[0]!];
     }, { detailsPanelCollapsed: true, viewingWorkingChanges: true });
     const details = child(wrapper, "CommitDetails");
-    expect(details.props("panelHidden")).toBe(true);
-    expect(details.props("canAmendSelectedCommit")).toBe(true);
+    expect(passedProps(details).panelHidden).toBe(true);
+    expect(passedProps(details).canAmendSelectedCommit).toBe(true);
     expect(wrapper.get(".relative.flex.h-full").attributes("style")).toContain("width: 0px");
     details.vm.$emit("update:amend-mode-requested", true);
     await nextTick();
-    expect(details.props("amendModeRequested")).toBe(true);
+    expect(passedProps(details).amendModeRequested).toBe(true);
   });
 });

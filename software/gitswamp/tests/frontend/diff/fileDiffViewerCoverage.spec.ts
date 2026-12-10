@@ -1,4 +1,4 @@
-import { flushPromises, mount } from "@vue/test-utils";
+import { enableAutoUnmount, flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import FileDiffViewer from "@/shared/ui/FileDiffViewer.vue";
@@ -89,6 +89,7 @@ function mountViewer(overrides: Partial<InstanceType<typeof FileDiffViewer>["$pr
           props: ["scrollport", "staged", "busy"],
           emits: ["apply"],
           template: `<button class="line-action-stub" @click="$emit('apply', 0, 1)" />`,
+          methods: { clear: vi.fn() },
         },
         BinaryDiffViewer: {
           props: ["repoPath", "filePath", "oldPath", "commitSha", "staged"],
@@ -110,7 +111,10 @@ beforeEach(() => {
   ipc.mockImplementation(async (command, args) => {
     const a = (args ?? {}) as Record<string, unknown>;
     if (command === "get_working_diff" || command === "get_commit_diff") return diff;
-    if (command === "get_file_content") return "const a = 1;\nconst b = 3;\nexport { a, b };\nconsole.log(a);\n";
+    if (command === "get_file_content") {
+      if (a.sha === commits[1].sha) return "const a = 1;\nconst b = 2;\n";
+      return "const a = 1;\nconst b = 3;\nexport { a, b };\nconsole.log(a);\n";
+    }
     if (command === "get_file_blame") return blame;
     if (command === "get_commits") return commits;
     if (command === "get_commit_files") {
@@ -127,8 +131,12 @@ beforeEach(() => {
   });
 });
 
+enableAutoUnmount(afterEach);
+
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 describe("FileDiffViewer coverage", () => {
@@ -172,9 +180,9 @@ describe("FileDiffViewer coverage", () => {
     const wrapper = mountViewer();
     await flushPromises();
     await wrapper.get('[title="File view"]').trigger("click");
-    await flushPromises();
+    await vi.waitFor(() => expect(ipc).toHaveBeenCalledWith("get_file_content", expect.objectContaining({ filePath: "src/main.ts", sha: null })));
+    await vi.waitFor(() => expect(wrapper.text()).toContain("console.log(a);"));
     expect(wrapper.text()).toContain("const a = 1;");
-    expect(wrapper.text()).toContain("console.log(a);");
   });
 
   it("toggles blame panel and shows blame rows; refresh on retry path", async () => {
@@ -201,7 +209,7 @@ describe("FileDiffViewer coverage", () => {
       if (command === "get_working_diff") return diff;
       if (command === "get_file_blame") {
         blameCalls += 1;
-        if (blameCalls === 1) throw new Error("blame boom");
+        if (blameCalls === 1) return Promise.reject("blame boom");
         return blame;
       }
       return null;
@@ -211,9 +219,11 @@ describe("FileDiffViewer coverage", () => {
     await wrapper.get('[title="Toggle blame panel"]').trigger("click");
     await flushPromises();
     expect(wrapper.text()).toContain("Blame error: blame boom");
-    const retry = wrapper.findAll("button").find((b) => b.text() === "Retry");
-    await retry?.trigger("click");
+    await wrapper.get('[title="Toggle blame panel"]').trigger("click");
+    await wrapper.get('[title="Toggle blame panel"]').trigger("click");
     await flushPromises();
+    expect(blameCalls).toBe(2);
+    expect(wrapper.text()).not.toContain("Blame error");
     expect(wrapper.text()).toContain("Ana");
   });
 
@@ -245,10 +255,12 @@ describe("FileDiffViewer coverage", () => {
     await flushPromises();
     await wrapper.get('button[title="Close diff view"]').trigger("click");
     expect(wrapper.emitted("close")).toHaveLength(1);
+    // Only the open viewer handles ArrowLeft (it stops the event for other listeners).
+    wrapper.unmount();
 
     const wrapper2 = mountViewer();
     await flushPromises();
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" }));
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }));
     await flushPromises();
     expect(wrapper2.emitted("close")).toHaveLength(1);
   });
@@ -268,25 +280,33 @@ describe("FileDiffViewer coverage", () => {
     expect(ipc).toHaveBeenCalledWith("revert_hunk", expect.objectContaining({ hunkIndex: 0 }));
   });
 
-  it("staged mode shows unstage hunk and no edit button", async () => {
+  it("staged mode only offers unstage hunk; commit mode has no edit or hunk actions", async () => {
     const wrapper = mountViewer({ staged: true });
     await flushPromises();
-    expect(wrapper.find('[title="Edit file"]').exists()).toBe(false);
+    const buttonTexts = wrapper.findAll("button").map((b) => b.text());
+    expect(buttonTexts.some((text) => text.includes("Stage Hunk") && !text.includes("Unstage"))).toBe(false);
+    expect(buttonTexts.some((text) => text.includes("Discard Hunk"))).toBe(false);
     const unstage = wrapper.findAll("button").find((b) => b.text().includes("Unstage Hunk"));
-    await unstage?.trigger("click");
+    expect(unstage).toBeTruthy();
+    await unstage!.trigger("click");
     await flushPromises();
     expect(ipc).toHaveBeenCalledWith("unstage_hunk", expect.objectContaining({ hunkIndex: 0 }));
+
+    const commitView = mountViewer({ commitSha: commits[0].sha });
+    await flushPromises();
+    expect(commitView.find('[title="Edit file"]').exists()).toBe(false);
+    expect(commitView.findAll("button").some((b) => b.text().includes("Hunk"))).toBe(false);
   });
 
   it("loads time-lapse frames and navigates/plays", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const wrapper = mountViewer();
     await flushPromises();
     await wrapper.get('[title="Play visual history of this file"]').trigger("click");
     await flushPromises();
     // should have loaded frames
     expect(ipc).toHaveBeenCalledWith("get_commits", expect.objectContaining({ maxCount: 100 }));
-    expect(wrapper.text()).toContain("Frame 1 /");
+    expect(wrapper.text()).toContain("Frame 1 / 2");
     expect(wrapper.text()).toContain("older");
 
     const next = wrapper.get('[title="Next frame"]');
@@ -298,9 +318,9 @@ describe("FileDiffViewer coverage", () => {
     await play.trigger("click");
     vi.advanceTimersByTime(2100);
     await flushPromises();
-    // should stop at end
-    expect(wrapper.text()).toContain("Frame");
-    vi.useRealTimers();
+    // Playback stops on the last frame.
+    expect(wrapper.text()).toContain("Frame 2 / 2");
+    expect(wrapper.find('[title="Play"]').exists()).toBe(true);
   });
 
   it("runs expert advisor and share snippet actions", async () => {
@@ -323,7 +343,7 @@ describe("FileDiffViewer coverage", () => {
     await flushPromises();
     expect(fetchMock).toHaveBeenCalled();
     expect(writeText).toHaveBeenCalledWith("https://gist.github.com/x/1");
-    expect(toast.success).toHaveBeenCalledWith("Gist link copied to clipboard.");
+    expect(toast.success).toHaveBeenCalledWith("Snippet shared as gist. Link copied to clipboard.");
   });
 
   it("shows no-selection warning for share snippet and handles no commits for expert", async () => {
@@ -336,7 +356,7 @@ describe("FileDiffViewer coverage", () => {
     const wrapper = mountViewer();
     await flushPromises();
     await wrapper.findAll("button").find((b) => b.text().includes("Share Snippet"))?.trigger("click");
-    expect(toast.warning).toHaveBeenCalledWith("Select code in the diff first, then click Share Snippet.");
+    expect(toast.warning).toHaveBeenCalledWith("Select a code snippet first, then click Share Snippet.");
 
     await wrapper.findAll("button").find((b) => b.text().includes("Expert"))?.trigger("click");
     await flushPromises();

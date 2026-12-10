@@ -237,10 +237,7 @@ describe("BranchWorkspaceView", () => {
     await cols[1]!.find(".ready").trigger("click");
     await flushPromises();
 
-    // find close button for that tab (CloseIconButton stubs not used; it's real component)
-    // CloseIconButton renders a button; locate by title
-    const closeTabBtn = wrapper.findAll("button").find((b) => (b.attributes("title") || "").includes("Close") && (b.attributes("title") || "").includes("workspace"));
-    // There may be several; click one that targets feature
+    // CloseIconButton renders a real button; locate the feature workspace one by title
     const featureClose = wrapper.findAll("button").find((b) => (b.attributes("title") || "") === "Close feature workspace");
     if (featureClose) {
       await featureClose.trigger("click");

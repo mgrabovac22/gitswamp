@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type PerspectiveCamera, type Scene, Points, Vector3 } from "three";
+import { type PerspectiveCamera, type Scene, Vector3 } from "three";
 import { buildRepositoryCityScene } from "@/features/repository/city/repositoryCityScene";
 import { RepositoryCityThreeRenderer } from "@/features/repository/city/repositoryCityThree";
 import type { CityRadarMarker, RepositoryCityFile } from "@/features/repository/city/repositoryCity.types";
@@ -192,7 +192,7 @@ describe("repositoryCityThree coverage", () => {
     renderer.setWalkSpeed(1.1);
 
     const lastCamera = () => gpu.render.mock.calls.at(-1)![1] as PerspectiveCamera;
-    const before = lastCamera().position.clone();
+    expect(lastCamera().position.toArray().every(Number.isFinite)).toBe(true);
 
     renderer.moveByKeyboard(1, 0, false, 1 / 60);
     renderer.moveByKeyboard(0, 1, true, 1 / 60);

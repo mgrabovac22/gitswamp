@@ -292,3 +292,31 @@ The package includes a standard description, update text, AppStream metadata and
 | Packaging checks | `scripts/prepare-linux-package.mjs`, `scripts/verify-deb.mjs` |
 
 See the [updater guide](DOCUMENTATION_38_AUTO_UPDATER.md) for the repository-root release workflow, signing keys and publishing.
+
+## Batch Clone from Organisations
+
+Open **Options > Organisations**. Four tabs pick where repositories come from:
+
+- **My repositories** loads everything your connected GitHub, GitLab, Bitbucket and Azure DevOps tokens can access. Repositories you own, administer or can push to are listed first.
+- **Search organisations** searches after a short pause or on Enter. Type an organisation (`acme`) and add words to narrow it (`acme api`). The search starts on GitHub when it is connected, otherwise on the first connected provider.
+- **Paste links** takes one link per row. Press Enter for the next row, or paste a list to split it into rows. Browser links such as `/tree/main` or `/-/blob/...`, trailing slashes, SSH remotes, `owner/repo` and local paths are accepted. Duplicates and invalid rows are marked.
+- **Saved searches** keeps organisations you clone from often.
+
+Filter results by text, role (owner/admin, contributor), visibility and sort order. Use **Select where I'm admin**, **Select visible** or the per-organisation **Select group**. Results are cached for two minutes; the reload button skips the cache.
+
+**Clone settings** cover:
+- **Destination:** the base folder. It defaults to `Repozitoriji` in your home folder on every OS, and a path from another OS is flagged.
+- **Protocol:** HTTPS or SSH.
+- **Shallow clone.**
+- **Folder per organisation:** `<folder>/<owner>/<repo>`.
+- **Parallel:** how many repositories clone at once, 1–4.
+
+The queue shows progress for each repository. A folder that already exists is skipped, and **Retry failed** retries only the failures.
+
+## Clone, Context Menus and Graph Fixes
+
+- Clone URLs lose trailing slashes before cloning (issue #27). A non-empty destination folder gets a clear error, and a missing base folder is created. After a successful clone the URL field is cleared (issue #28).
+- Right-clicking empty UI no longer opens the webview's Reload/Back menu (issue #9). Inputs, editable text, selected text and elements marked `data-native-contextmenu` keep the native menu. In development builds, Shift+right-click still opens it.
+- Commit graph context menus follow the commit list font size and widen with it (issue #29).
+- The graph repaints when the window regains focus, is resized or is shown again after being minimised, including on WebKitGTK (issue #25).
+- Seven high-contrast dark themes were added: Carbon Contrast, High Contrast Dark, Glacier Night, Ember Slate, Moonlit Plum, Jade Ink and Indigo Terminal. Light themes use a higher-contrast checkbox.

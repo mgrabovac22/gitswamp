@@ -82,9 +82,15 @@ describe("BinaryDiffViewer coverage", () => {
 
     const imgs = wrapper.findAll("img.binary-diff-image");
     expect(imgs).toHaveLength(2);
-    // simulate image load to populate dimensions
-    await imgs[0].trigger("load", { target: Object.assign(imgs[0].element, { naturalWidth: 32, naturalHeight: 24 }) });
-    await imgs[1].trigger("load", { target: Object.assign(imgs[1].element, { naturalWidth: 40, naturalHeight: 30 }) });
+    // naturalWidth/naturalHeight are read-only getters, so define them on the instance.
+    const loadImage = async (index: number, width: number, height: number) => {
+      const element = imgs[index].element as HTMLImageElement;
+      Object.defineProperty(element, "naturalWidth", { configurable: true, value: width });
+      Object.defineProperty(element, "naturalHeight", { configurable: true, value: height });
+      await imgs[index].trigger("load");
+    };
+    await loadImage(0, 32, 24);
+    await loadImage(1, 40, 30);
     await flushPromises();
     expect(wrapper.text()).toContain("32 × 24");
     expect(wrapper.text()).toContain("40 × 30");
@@ -130,7 +136,7 @@ describe("BinaryDiffViewer coverage", () => {
   });
 
   it("handles missing, oversized and failed sides with messages and no compare modes", async () => {
-    ipc.mockImplementation(async (command, args) => {
+    ipc.mockImplementation(async (command) => {
       if (command === "get_binary_diff_info") {
         return { old: side("", 0, false), new: side("big", 11 * 1024 * 1024, true) };
       }

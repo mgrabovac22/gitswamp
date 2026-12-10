@@ -54,7 +54,9 @@ function mountTabs(overrides: Record<string, unknown> = {}) {
 }
 
 function menuAction(wrapper: ReturnType<typeof mountTabs>, label: string) {
-  const btn = wrapper.findAll("button").find((b) => b.text().includes(label));
+  const btn = wrapper
+    .findAll("button.menu-action-btn")
+    .find((b) => b.get("span").text().replace(/…$/, "") === label);
   if (!btn) throw new Error(`Menu action not found: ${label}`);
   return btn;
 }
@@ -79,8 +81,8 @@ describe("RepositoryTabs coverage", () => {
     await tabButtons[2]!.trigger("click");
     expect(wrapper.emitted("selectTab")?.some((e) => e[0] === "two")).toBe(true);
 
-    const closeButtons = wrapper.findAll("[data-tab-close]");
-    await closeButtons[0]!.trigger("click");
+    expect(wrapper.findAll("[data-tab-close]")).toHaveLength(3);
+    await wrapper.get("[data-tab-id='one'] [data-tab-close]").trigger("click");
     expect(wrapper.emitted("closeTab")).toEqual([["one"]]);
 
     // middle click close
@@ -256,8 +258,13 @@ describe("RepositoryTabs coverage", () => {
 
     const tab = wrapper.get("[data-tab-id='one']");
     tab.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true }));
+    tab.element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", altKey: true, bubbles: true }));
     await flushPromises();
-    expect(wrapper.emitted("reorderTabs")).toEqual([[{ id: "one", toIndex: 1 }]]);
+    expect(wrapper.emitted("reorderTabs")).toEqual([[{ id: "one", toIndex: 2 }], [{ id: "one", toIndex: 0 }]]);
+
+    // The last tab cannot move further right.
+    wrapper.get("[data-tab-id='two']").element.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", altKey: true, bubbles: true }));
+    expect(wrapper.emitted("reorderTabs")).toHaveLength(2);
 
     const menuBtn = wrapper.find("button[title='Menu']");
     await menuBtn.trigger("click");

@@ -834,9 +834,15 @@ invoke("delete_provider_token", {
 
 ```typescript
 invoke("search_github_repos", {
-  query: string;
-  page?: number;
+  token: string;
+  query: string;           // "" lists every repository the token can access
+  includePublic?: boolean; // default false; true adds public matches (organisation search)
+  refresh?: boolean;       // default false; true skips the 3-minute accessible-repos cache
 }): Promise<GithubRepo[]>
+
+// Results come back ranked: your repositories before public ones, then by your permission
+// (owner/admin/maintain/write/read), relevance, stars and name. Every query word must match.
+// `search_github_enterprise_repos` takes the same optional `includePublic` / `refresh`.
 
 // Response
 [

@@ -1,6 +1,10 @@
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
@@ -24,6 +28,35 @@ use crate::services::helpers::{split_bitbucket_credentials, urlencoded};
 use crate::constants::CREATE_NO_WINDOW;
 
 pub struct IntegrationService;
+
+/// How long the list of repositories the viewer can access stays cached. Batch
+/// clone and the clone dialog search repeatedly while the user types; caching
+/// the (paginated) `/user/repos` listing keeps every search after the first one
+/// down to the single public search request.
+const GITHUB_ACCESS_CACHE_TTL: Duration = Duration::from_secs(180);
+/// GitHub returns at most 100 repositories per page. Ten pages covers large
+/// organisations without letting a huge account stall the search.
+const GITHUB_ACCESS_MAX_PAGES: usize = 10;
+const GITHUB_PAGE_SIZE: usize = 100;
+
+struct GithubAccessCacheEntry {
+    fetched_at: Instant,
+    viewer_login: String,
+    items: Vec<serde_json::Value>,
+}
+
+fn github_access_cache() -> &'static Mutex<HashMap<u64, GithubAccessCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<u64, GithubAccessCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn github_access_cache_key(base_url: &str, token: &str) -> u64 {
+    // Hash instead of storing the token itself as a map key.
+    let mut hasher = DefaultHasher::new();
+    base_url.hash(&mut hasher);
+    token.hash(&mut hasher);
+    hasher.finish()
+}
 
 impl IntegrationService {
     fn map_github_repo(
@@ -88,9 +121,21 @@ impl IntegrationService {
         }
     }
 
+    /// Splits a free-text search into lowercase terms. Separators match the
+    /// frontend (`acme frontend`, `acme/frontend`, `acme, frontend`).
+    fn github_query_terms(query: &str) -> Vec<String> {
+        query
+            .to_lowercase()
+            .split(|c: char| c.is_whitespace() || c == ',' || c == ';' || c == '/')
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+
     fn github_repo_matches_query(item: &serde_json::Value, query: &str) -> bool {
-        let normalized_query = query.trim().to_lowercase();
-        if normalized_query.is_empty() {
+        let terms = Self::github_query_terms(query);
+        if terms.is_empty() {
             return true;
         }
 
@@ -107,9 +152,80 @@ impl IntegrationService {
             .unwrap_or_default()
             .to_lowercase();
 
-        full_name.contains(&normalized_query)
-            || description.contains(&normalized_query)
-            || owner_login.contains(&normalized_query)
+        // Every term must match somewhere, so "acme frontend" finds
+        // acme/frontend-app but not every repository that mentions "acme".
+        terms.iter().all(|term| {
+            full_name.contains(term.as_str())
+                || description.contains(term.as_str())
+                || owner_login.contains(term.as_str())
+        })
+    }
+
+    /// Relevance of a repository for the typed terms: 0 = owner is exactly a
+    /// term (the organisation itself), 1 = repository name matches a term,
+    /// 2 = anything else that matched.
+    fn github_query_relevance(repo: &GithubRepo, terms: &[String]) -> u8 {
+        if terms.is_empty() {
+            return 0;
+        }
+        let owner = repo.owner_login.to_lowercase();
+        if terms.iter().any(|term| *term == owner) {
+            return 0;
+        }
+        let name = repo
+            .full_name
+            .rsplit('/')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
+        if terms.iter().any(|term| name.contains(term.as_str())) {
+            return 1;
+        }
+        2
+    }
+
+    fn sort_github_repos(repos: &mut [GithubRepo], query: &str) {
+        let terms = Self::github_query_terms(query);
+        repos.sort_by(|left, right| {
+            left.is_public_search_result
+                .cmp(&right.is_public_search_result)
+                .then_with(|| {
+                    Self::github_permission_rank(left).cmp(&Self::github_permission_rank(right))
+                })
+                .then_with(|| {
+                    Self::github_query_relevance(left, &terms)
+                        .cmp(&Self::github_query_relevance(right, &terms))
+                })
+                .then_with(|| right.stars.cmp(&left.stars))
+                .then_with(|| left.full_name.cmp(&right.full_name))
+        });
+    }
+
+    /// Public search queries for the typed text. A single word is usually an
+    /// organisation or user name, so its repositories (`user:<name>`) are
+    /// requested alongside the name search; that is what makes organisation
+    /// searches return the organisation's repositories instead of random hits.
+    fn github_public_search_queries(query: &str) -> Vec<String> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        let terms = Self::github_query_terms(trimmed);
+        let mut queries = Vec::new();
+        if terms.len() == 1
+            && terms[0]
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
+        {
+            queries.push(format!("user:{}", terms[0]));
+        } else if let Some(owner) = terms.first() {
+            // "acme api" -> repositories of acme that match "api".
+            if owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+                queries.push(format!("user:{} {}", owner, terms[1..].join(" ")));
+            }
+        }
+        queries.push(format!("{} in:name,description", terms.join(" ")));
+        queries
     }
 
     fn base64_encode(data: &[u8]) -> String {
@@ -307,28 +423,137 @@ impl IntegrationService {
             .to_string())
     }
 
-    fn search_github_repos_with_base(
-        base_url: &str,
-        token: &str,
-        query: &str,
-        include_public: bool,
-    ) -> Result<Vec<GithubRepo>, String> {
-        let viewer_login = Self::github_user_login(base_url, token)?;
-
-        let list_url = format!(
-            "{}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member",
-            base_url
-        );
-        let accessible_resp = ureq::get(&list_url)
+    fn github_get_json(url: &str, token: &str) -> Result<(serde_json::Value, bool), String> {
+        let response = ureq::get(url)
             .set("Authorization", &format!("Bearer {}", token))
             .set("Accept", GITHUB_ACCEPT_HEADER)
             .set("User-Agent", APP_USER_AGENT)
             .call()
             .map_err(|e| format!("GitHub API error: {}", e))?;
-        let accessible_body: serde_json::Value = accessible_resp
+        let has_next = response
+            .header("link")
+            .map(|link| link.contains("rel=\"next\""))
+            .unwrap_or(false);
+        let body = response
             .into_json()
             .map_err(|e| format!("JSON parse error: {}", e))?;
-        let accessible_items = accessible_body.as_array().cloned().unwrap_or_default();
+        Ok((body, has_next))
+    }
+
+    /// Every repository the viewer owns, collaborates on or reaches through an
+    /// organisation membership, paginated and briefly cached.
+    fn github_accessible_repos(
+        base_url: &str,
+        token: &str,
+        force_refresh: bool,
+    ) -> Result<(String, Vec<serde_json::Value>), String> {
+        let key = github_access_cache_key(base_url, token);
+        if !force_refresh {
+            if let Ok(cache) = github_access_cache().lock() {
+                if let Some(entry) = cache.get(&key) {
+                    if entry.fetched_at.elapsed() < GITHUB_ACCESS_CACHE_TTL {
+                        return Ok((entry.viewer_login.clone(), entry.items.clone()));
+                    }
+                }
+            }
+        }
+
+        let (viewer_login, items) = std::thread::scope(|scope| {
+            let viewer = scope.spawn(|| Self::github_user_login(base_url, token));
+            let mut items: Vec<serde_json::Value> = Vec::new();
+            let mut page_error: Option<String> = None;
+            for page in 1..=GITHUB_ACCESS_MAX_PAGES {
+                let url = format!(
+                    "{}/user/repos?per_page={}&page={}&sort=updated&affiliation=owner,collaborator,organization_member",
+                    base_url, GITHUB_PAGE_SIZE, page
+                );
+                match Self::github_get_json(&url, token) {
+                    Ok((body, has_next)) => {
+                        let page_items = body.as_array().cloned().unwrap_or_default();
+                        let count = page_items.len();
+                        items.extend(page_items);
+                        if !has_next && count < GITHUB_PAGE_SIZE {
+                            break;
+                        }
+                        if count == 0 {
+                            break;
+                        }
+                    }
+                    Err(error) => {
+                        page_error = Some(error);
+                        break;
+                    }
+                }
+            }
+            let viewer_login = viewer
+                .join()
+                .map_err(|_| "GitHub user lookup failed".to_string())??;
+            if let Some(error) = page_error {
+                if items.is_empty() {
+                    return Err(error);
+                }
+            }
+            Ok::<_, String>((viewer_login, items))
+        })?;
+
+        if let Ok(mut cache) = github_access_cache().lock() {
+            cache.retain(|_, entry| entry.fetched_at.elapsed() < GITHUB_ACCESS_CACHE_TTL);
+            cache.insert(
+                key,
+                GithubAccessCacheEntry {
+                    fetched_at: Instant::now(),
+                    viewer_login: viewer_login.clone(),
+                    items: items.clone(),
+                },
+            );
+        }
+        Ok((viewer_login, items))
+    }
+
+    fn github_public_search(base_url: &str, token: &str, query: &str) -> Vec<serde_json::Value> {
+        let queries = Self::github_public_search_queries(query);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = queries
+                .iter()
+                .map(|search| {
+                    scope.spawn(move || {
+                        let url = format!(
+                            "{}/search/repositories?q={}&per_page=100",
+                            base_url,
+                            urlencoded(search)
+                        );
+                        // A missing user/org (HTTP 422) must not hide the other results.
+                        Self::github_get_json(&url, token)
+                            .map(|(body, _)| body["items"].as_array().cloned().unwrap_or_default())
+                            .unwrap_or_default()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        })
+    }
+
+    fn search_github_repos_with_base(
+        base_url: &str,
+        token: &str,
+        query: &str,
+        include_public: bool,
+        force_refresh: bool,
+    ) -> Result<Vec<GithubRepo>, String> {
+        let wants_public = include_public && !query.trim().is_empty();
+        // Accessible repositories and the public search run in parallel.
+        let (accessible, public_items) = std::thread::scope(|scope| {
+            let public = wants_public.then(|| scope.spawn(|| Self::github_public_search(base_url, token, query)));
+            let accessible = Self::github_accessible_repos(base_url, token, force_refresh);
+            let public_items = public
+                .map(|handle| handle.join().unwrap_or_default())
+                .unwrap_or_default();
+            (accessible, public_items)
+        });
+        let (viewer_login, accessible_items) = accessible?;
 
         let mut repos_by_name: HashMap<String, GithubRepo> = HashMap::new();
 
@@ -341,42 +566,17 @@ impl IntegrationService {
             }
         }
 
-        if include_public && !query.trim().is_empty() {
-            let public_url = format!(
-                "{}/search/repositories?q={}&per_page=100",
-                base_url,
-                urlencoded(query.trim())
-            );
-            let public_resp = ureq::get(&public_url)
-                .set("Authorization", &format!("Bearer {}", token))
-                .set("Accept", GITHUB_ACCEPT_HEADER)
-                .set("User-Agent", APP_USER_AGENT)
-                .call()
-                .map_err(|e| format!("GitHub API error: {}", e))?;
-            let public_body: serde_json::Value = public_resp
-                .into_json()
-                .map_err(|e| format!("JSON parse error: {}", e))?;
-            let public_items = public_body["items"].as_array().cloned().unwrap_or_default();
-
-            for item in public_items
-                .iter()
-                .filter(|item| Self::github_repo_matches_query(item, query))
-            {
-                if let Some(repo) = Self::map_github_repo(item, &viewer_login, true) {
-                    repos_by_name.entry(repo.full_name.clone()).or_insert(repo);
-                }
+        for item in public_items
+            .iter()
+            .filter(|item| Self::github_repo_matches_query(item, query))
+        {
+            if let Some(repo) = Self::map_github_repo(item, &viewer_login, true) {
+                repos_by_name.entry(repo.full_name.clone()).or_insert(repo);
             }
         }
 
         let mut repos: Vec<GithubRepo> = repos_by_name.into_values().collect();
-        repos.sort_by(|left, right| {
-            left.is_public_search_result
-                .cmp(&right.is_public_search_result)
-                .then_with(|| {
-                    Self::github_permission_rank(left).cmp(&Self::github_permission_rank(right))
-                })
-                .then_with(|| left.full_name.cmp(&right.full_name))
-        });
+        Self::sort_github_repos(&mut repos, query);
         Ok(repos)
     }
 
@@ -384,8 +584,9 @@ impl IntegrationService {
         token: &str,
         query: &str,
         include_public: bool,
+        force_refresh: bool,
     ) -> Result<Vec<GithubRepo>, String> {
-        Self::search_github_repos_with_base(GITHUB_API_BASE, token, query, include_public)
+        Self::search_github_repos_with_base(GITHUB_API_BASE, token, query, include_public, force_refresh)
     }
 
     pub fn search_github_enterprise_repos(
@@ -393,9 +594,10 @@ impl IntegrationService {
         token: &str,
         query: &str,
         include_public: bool,
+        force_refresh: bool,
     ) -> Result<Vec<GithubRepo>, String> {
         let base_url = Self::github_enterprise_base_url(domain)?;
-        Self::search_github_repos_with_base(&base_url, token, query, include_public)
+        Self::search_github_repos_with_base(&base_url, token, query, include_public, force_refresh)
     }
 
     pub fn verify_github_enterprise_token(domain: &str, token: &str) -> Result<String, String> {

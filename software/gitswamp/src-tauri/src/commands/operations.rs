@@ -152,13 +152,15 @@ pub fn delete_tag(path: String, name: String) -> Result<String, String> {
 pub async fn search_github_repos(
     token: String,
     query: String,
-    include_public: bool,
+    include_public: Option<bool>,
+    refresh: Option<bool>,
 ) -> Result<Vec<crate::models::GithubRepo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::services::git_service::GitService::search_github_repos(
             &token,
             &query,
-            include_public,
+            include_public.unwrap_or(false),
+            refresh.unwrap_or(false),
         )
     })
     .await
@@ -170,14 +172,16 @@ pub async fn search_github_enterprise_repos(
     domain: String,
     token: String,
     query: String,
-    include_public: bool,
+    include_public: Option<bool>,
+    refresh: Option<bool>,
 ) -> Result<Vec<crate::models::GithubRepo>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         crate::services::git_service::GitService::search_github_enterprise_repos(
             &domain,
             &token,
             &query,
-            include_public,
+            include_public.unwrap_or(false),
+            refresh.unwrap_or(false),
         )
     })
     .await

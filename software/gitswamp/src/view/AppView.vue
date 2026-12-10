@@ -22,6 +22,7 @@ import LandingPage from "@/view/repository/LandingPage.vue";
 import RepositoryActionDialogs from "@/view/repository/RepositoryActionDialogs.vue";
 import RepositoryAuthDialogs from "@/view/repository/RepositoryAuthDialogs.vue";
 import CloneDialog from "@/view/repository/CloneDialog.vue";
+import { normalizeCloneUrl } from "@/features/repository/batch-clone/repositoryLinks";
 import InitDialog from "@/view/repository/InitDialog.vue";
 import GhostBranchDialog from "@/view/repository/GhostBranchDialog.vue";
 import MultiPlatformPushDialog from "@/view/repository/MultiPlatformPushDialog.vue";
@@ -4599,13 +4600,14 @@ async function handleClone(
   done?: (ok: boolean, error?: string) => void,
 ) {
   const progressToastId = toast.progress("Cloning repository...", 0, "Preparing clone...");
-  const normalizedUrl = url.trim().toLowerCase();
+  url = normalizeCloneUrl(url);
+  const normalizedUrl = url.toLowerCase();
   let unlistenCloneProgress: UnlistenFn | null = null;
 
   try {
     unlistenCloneProgress = await listen<CloneProgressEventPayload>("clone-progress", (event) => {
       const payload = event.payload;
-      if (!payload || payload.url.trim().toLowerCase() !== normalizedUrl) {
+      if (!payload || normalizeCloneUrl(payload.url).toLowerCase() !== normalizedUrl) {
         return;
       }
 

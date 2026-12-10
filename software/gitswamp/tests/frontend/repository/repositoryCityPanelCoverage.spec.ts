@@ -133,24 +133,24 @@ describe("RepositoryCityPanel coverage", () => {
         unobserve() {}
       },
     );
-    // requestAnimationFrame used by draw/keyboard; avoid synchronous recursion loops.
+    // Frames run as timer tasks, like a browser. The city keeps a wave animation loop
+    // going; running frames as microtasks turned that loop into an endless microtask
+    // chain that never let the test (flushPromises / waitFor) continue.
     let rafId = 0;
-    const rafQueue = new Map<number, FrameRequestCallback>();
+    let frameTime = 0;
+    const rafTimers = new Map<number, ReturnType<typeof setTimeout>>();
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       const id = ++rafId;
-      rafQueue.set(id, cb);
-      // Flush asynchronously to avoid infinite synchronous recursion.
-      queueMicrotask(() => {
-        const pending = rafQueue.get(id);
-        if (pending) {
-          rafQueue.delete(id);
-          pending(16);
-        }
-      });
+      rafTimers.set(id, setTimeout(() => {
+        rafTimers.delete(id);
+        frameTime += 16;
+        cb(frameTime);
+      }, 16));
       return id;
     });
     vi.stubGlobal("cancelAnimationFrame", (id: number) => {
-      rafQueue.delete(id);
+      clearTimeout(rafTimers.get(id));
+      rafTimers.delete(id);
     });
   });
 
@@ -297,14 +297,14 @@ describe("RepositoryCityPanel coverage", () => {
       await vi.waitFor(() => expect(wrapper.text()).toContain("City data could not be loaded"));
       expect(wrapper.text()).toContain("boom");
 
-      // retry with working commands
+      // Retry with working commands recovers the city.
       repoCommands();
-      await wrapper.get("button").trigger("click"); // Try again button
-      // fallback: click the explicit text button if needed
       const tryAgain = wrapper.findAll("button").find((b) => b.text().includes("Try again"));
-      if (tryAgain) await tryAgain.trigger("click");
+      expect(tryAgain).toBeTruthy();
+      await tryAgain!.trigger("click");
       await flushPromises();
-      // may or may not recover depending on mock timing; at minimum no throw
+      await vi.waitFor(() => expect(wrapper.text()).not.toContain("City data could not be loaded"));
+      await vi.waitFor(() => expect(gpu.render.mock.calls.length).toBeGreaterThan(0));
     } finally {
       wrapper.unmount();
     }
@@ -353,17 +353,8 @@ describe("RepositoryCityPanel coverage", () => {
     const wrapper = await mountPanel();
     try {
       await vi.waitFor(() => expect(gpu.render.mock.calls.length).toBeGreaterThan(0));
-      const close = wrapper.findAll("button").find((b) => b.attributes("title")?.toLowerCase().includes("close"));
-      // CloseIconButton may not have title; click last header button as fallback not ideal.
-      // Instead find by component name via DOM: CloseIconButton renders a button.
-      if (close) {
-        await close.trigger("click");
-      } else {
-        // trigger emit via component API fallback
-        (wrapper.vm as unknown as { $emit: (e: string) => void }).$emit("close");
-      }
-      // either way close event is supported
-      expect(wrapper.emitted("close") || true).toBeTruthy();
+      await wrapper.get('button[aria-label="Close"]').trigger("click");
+      expect(wrapper.emitted("close")).toHaveLength(1);
     } finally {
       wrapper.unmount();
     }

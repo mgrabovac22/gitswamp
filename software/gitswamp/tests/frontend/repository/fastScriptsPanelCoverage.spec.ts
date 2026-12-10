@@ -79,8 +79,11 @@ function storedStats(): Record<string, { count: number; lastRunAt: number }> {
   >;
 }
 
-function mountPanel(repoPath = defaultRepo): VueWrapper {
-  return mount(FastScriptsPanel, { props: { repoPath } });
+async function mountPanel(repoPath = defaultRepo): Promise<VueWrapper> {
+  const wrapper = mount(FastScriptsPanel, { props: { repoPath } });
+  // Scripts load in onMounted; wait for the render that shows them.
+  await flushPromises();
+  return wrapper;
 }
 
 function button(wrapper: VueWrapper, label: string) {
@@ -140,7 +143,7 @@ afterEach(() => {
 
 describe("FastScriptsPanel empty state and script creation", () => {
   it("renders the empty state, creates a global Python script and runs it", async () => {
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
     expect(wrapper.text()).toContain("No scripts yet. Create your first one.");
     expect(wrapper.text()).toContain("Automate your terminal");
 
@@ -179,7 +182,7 @@ describe("FastScriptsPanel empty state and script creation", () => {
   });
 
   it("defaults to global scope and disables repository scope without a repository", async () => {
-    const wrapper = mountPanel("");
+    const wrapper = await mountPanel("");
     await button(wrapper, "Create a script").trigger("click");
 
     const repoScope = buttonContaining(wrapper, "This repository");
@@ -200,7 +203,7 @@ describe("FastScriptsPanel empty state and script creation", () => {
 
   it("validates blank script bodies and empty sequences", async () => {
     seedScripts([makeScript()]);
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
 
     await button(wrapper, "New Script").trigger("click");
     await button(wrapper, "Save").trigger("click");
@@ -216,7 +219,8 @@ describe("FastScriptsPanel empty state and script creation", () => {
     await button(wrapper, "Save").trigger("click");
     expect(toast.warning).toHaveBeenCalledWith("Add at least one script to the sequence.");
     await button(wrapper, "Save & Run").trigger("click");
-    expect(toast.warning).toHaveBeenCalledTimes(3);
+    expect(toast.warning).toHaveBeenCalledTimes(4);
+    expect(toast.warning).toHaveBeenLastCalledWith("Add at least one script to the sequence.");
     expect(wrapper.emitted("runSequence")).toBeUndefined();
     expect(storedSequences()).toHaveLength(0);
   });
@@ -227,10 +231,8 @@ describe("FastScriptsPanel script editing and deletion", () => {
     const repoScript = makeScript({ id: "fs_repo", name: "Repo build", body: "echo repo" });
     const globalScript = makeScript({ id: "fs_global", name: "Global deploy", scope: "global", repoPath: "", body: "echo deploy" });
     seedScripts([repoScript, globalScript]);
-    console.log("SEEDED", localStorage.getItem(FAST_SCRIPTS_STORAGE_KEY), storedScripts());
 
-    const wrapper = mountPanel();
-    console.log("AFTER MOUNT", wrapper.html().slice(0, 500));
+    const wrapper = await mountPanel();
     expect(wrapper.text()).toContain("This repository");
     expect(wrapper.text()).toContain("All repositories");
     expect(overviewNumber(wrapper, "Total scripts")).toBe("2");
@@ -284,7 +286,7 @@ describe("FastScriptsPanel search and statistics", () => {
       makeScript({ id: "fs_deploy", name: "Deploy", scope: "global", repoPath: "", body: "ship it" }),
       makeScript({ id: "fs_python", name: "Python check", type: "python", body: "print('check')" }),
     ]);
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
     const search = wrapper.get('input[placeholder="Search scripts..."]');
 
     await search.setValue("BUILD");
@@ -326,23 +328,25 @@ describe("FastScriptsPanel search and statistics", () => {
       fs_epsilon: { count: 0, lastRunAt: 0 },
     });
 
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
     expect(overviewNumber(wrapper, "Executions")).toBe("11");
     expect(recentButtons(wrapper).map((item) => item.text())).toEqual([
       expect.stringContaining("Beta"),
       expect.stringContaining("Alpha"),
       expect.stringContaining("Gamma"),
-      expect.stringContaining("Delta"),
+      expect.stringContaining("Epsilon"),
     ]);
     expect(recentButtons(wrapper)[2].text()).toContain("9 runs");
     expect(recentButtons(wrapper)[3].text()).toContain("never run");
-    expect(recentButtons(wrapper)[0].text()).not.toContain("Epsilon");
+    expect(recentButtons(wrapper).some((item) => item.text().includes("Delta"))).toBe(false);
 
     await wrapper.findAll('[title="Run script"]')[0].trigger("click");
     expect(wrapper.emitted("run")?.[0]?.[0]).toEqual({ type: "shell", body: "echo a", name: "Alpha" });
     expect(storedStats().fs_alpha.count).toBe(2);
 
-    await recentButtons(wrapper)[0].get('[title="Run script"]').trigger("click");
+    // Running Alpha makes it the most recent script.
+    expect(recentButtons(wrapper)[0].text()).toContain("Alpha");
+    await recentButtons(wrapper).find((item) => item.text().includes("Beta"))!.get('[title="Run script"]').trigger("click");
     expect(wrapper.emitted("run")?.[1]?.[0]).toEqual({ type: "shell", body: "echo b", name: "Beta" });
     expect(storedStats().fs_beta.count).toBe(2);
     expect(overviewNumber(wrapper, "Executions")).toBe("13");
@@ -354,7 +358,7 @@ describe("FastScriptsPanel sequences", () => {
     const build = makeScript({ id: "fs_build", name: "Build", body: "npm run build" });
     const test = makeScript({ id: "fs_test", name: "Test", body: "npm test" });
     seedScripts([build, test]);
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
 
     await button(wrapper, "New sequence").trigger("click");
     expect(wrapper.text()).toContain("New sequence");
@@ -406,7 +410,7 @@ describe("FastScriptsPanel sequences", () => {
     const extra = makeSequence({ id: "fs_extra", name: "Extra", scriptIds: ["fs_build"] });
     seedScripts([build]);
     seedSequences([broken, extra]);
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
 
     expect(wrapper.text()).toContain("1 steps");
     expect(wrapper.text()).toContain("missing");
@@ -440,7 +444,7 @@ describe("FastScriptsPanel sequences", () => {
 describe("FastScriptsPanel keyboard shortcuts and external updates", () => {
   it("saves and runs scripts and sequences with Ctrl/Cmd shortcuts", async () => {
     seedScripts([makeScript({ id: "fs_build", name: "Build", body: "npm run build" })]);
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
 
     dispatchKey("s", { ctrlKey: true });
     expect(toast.success).not.toHaveBeenCalled();
@@ -463,7 +467,7 @@ describe("FastScriptsPanel keyboard shortcuts and external updates", () => {
 
     await button(wrapper, "Close").trigger("click");
     await button(wrapper, "New sequence").trigger("click");
-    await sequenceBoxes(wrapper).available.findAll("button")[0].trigger("click");
+    await sequenceBoxes(wrapper).available.findAll("button").find((item) => item.text().includes("Build"))!.trigger("click");
     const sequenceSaveEvent = dispatchKey("s", { ctrlKey: true });
     expect(sequenceSaveEvent.defaultPrevented).toBe(true);
     expect(storedSequences()).toHaveLength(1);
@@ -486,7 +490,7 @@ describe("FastScriptsPanel keyboard shortcuts and external updates", () => {
     seedScripts([repoScript, globalScript, otherScript]);
     seedSequences([repoSequence, globalSequence]);
 
-    const wrapper = mountPanel();
+    const wrapper = await mountPanel();
     expect(wrapper.text()).toContain("Repo A");
     expect(wrapper.text()).toContain("Global G");
     expect(wrapper.text()).not.toContain("Repo Other");
@@ -514,9 +518,9 @@ describe("FastScriptsPanel keyboard shortcuts and external updates", () => {
     expect(wrapper.text()).toContain("Repo Other");
 
     await button(wrapper, "New sequence").trigger("click");
-    expect(wrapper.text()).toContain("New sequence");
+    expect(wrapper.find('input[placeholder="e.g. Prepare release"]').exists()).toBe(true);
     await wrapper.setProps({ repoPath: defaultRepo });
-    expect(wrapper.text()).not.toContain("New sequence");
+    expect(wrapper.find('input[placeholder="e.g. Prepare release"]').exists()).toBe(false);
     expect(wrapper.text()).not.toContain("Repo Other");
   });
 });

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, onMounted, onUnmounted, watch } from "vue";
+import { isTauri } from "@tauri-apps/api/core";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Check, ChevronRight, Columns3, FileDiff, GitBranchPlus, ListRestart, PencilLine, RotateCcw } from "lucide-vue-next";
 import { amendActions, type AmendAction, type PatchRequest } from "@/features/repository/historyEdits";
 import type { CommitInfo, StashInfo, TagInfo } from "@/types";
@@ -109,6 +111,9 @@ const viewportHeight = ref(600);
 const svgPaintVersion = ref(0);
 let viewportObserver: ResizeObserver | null = null;
 let repaintFrame: number | null = null;
+let settleRepaintTimer: ReturnType<typeof setTimeout> | null = null;
+let nativeWindowUnlisteners: Array<() => void> = [];
+let graphUnmounted = false;
 const hoveredRefRow = ref<number | null>(null);
 const hoveredStashRow = ref<number | null>(null);
 const graphLaneWidth = ref(20);
@@ -307,6 +312,39 @@ function scheduleGraphRepaint() {
     syncGraphViewport();
     if (showGraphColumn.value) svgPaintVersion.value++;
   });
+}
+
+/**
+ * Restoring a minimised window (WebKitGTK on Linux in particular, issue #25)
+ * can paint before the compositor has its backing store back, leaving part of
+ * the lanes blank until the next scroll. Repaint immediately and once more
+ * after the window has settled.
+ */
+function scheduleSettledGraphRepaint() {
+  scheduleGraphRepaint();
+  if (settleRepaintTimer) clearTimeout(settleRepaintTimer);
+  settleRepaintTimer = setTimeout(() => {
+    settleRepaintTimer = null;
+    scheduleGraphRepaint();
+  }, 180);
+}
+
+/** DOM focus/visibility events are unreliable for minimise/restore in some webviews; also follow the native window. */
+async function listenForNativeWindowRepaints() {
+  try {
+    if (!isTauri()) return;
+    const nativeWindow = getCurrentWindow();
+    const unlisteners = await Promise.all([
+      nativeWindow.onFocusChanged(({ payload: focused }) => {
+        if (focused) scheduleSettledGraphRepaint();
+      }),
+      nativeWindow.onResized(() => scheduleSettledGraphRepaint()),
+    ]);
+    if (graphUnmounted) unlisteners.forEach(unlisten => unlisten());
+    else nativeWindowUnlisteners = unlisteners;
+  } catch {
+    // Browser preview / tests: no native window to follow.
+  }
 }
 
 function normalizeBranchName(name: string): string {
@@ -853,12 +891,34 @@ function onRefDblClick(ref: DisplayRef, commit: CommitInfo) {
   }
 }
 
+const CONTEXT_MENU_BASE_FONT_PX = 11;
+const contextMenuScale = ref(1);
+
+/**
+ * Context menus are teleported to <body>, so they cannot inherit the commit row
+ * font size. Their text follows --commit-message-font-size (set per font-scale
+ * class) and their widths grow with the same factor so larger fonts don't wrap.
+ */
+function readContextMenuScale(): number {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function") return 1;
+  const raw = getComputedStyle(document.documentElement).getPropertyValue("--commit-message-font-size");
+  const px = Number.parseFloat(raw);
+  if (!Number.isFinite(px) || px <= 0) return 1;
+  return Math.max(0.8, Math.min(2, px / CONTEXT_MENU_BASE_FONT_PX));
+}
+
+function scaledMenuWidth(base: number): number {
+  const viewportMax = typeof window === "undefined" ? base : Math.max(160, window.innerWidth - 16);
+  return Math.min(viewportMax, Math.round(base * contextMenuScale.value));
+}
+
 function onRefContextMenu(event: MouseEvent, ref: DisplayRef, commit: CommitInfo) {
   event.preventDefault();
   event.stopPropagation();
   refCtxRef.value = ref;
   refCtxCommitSha.value = commit.sha;
-  const menuWidth = 280;
+  contextMenuScale.value = readContextMenuScale();
+  const menuWidth = scaledMenuWidth(280);
   const menuHeight = Math.min(480, window.innerHeight - 16);
   let x = event.clientX;
   let y = event.clientY;
@@ -898,8 +958,9 @@ function onStashContextMenu(event: MouseEvent, stash: StashInfo & { parentIdx: n
   event.stopPropagation();
   stashCtxItem.value = stash;
   stashCtxItems.value = [];
-  const menuWidth = 180;
-  const menuHeight = 140;
+  contextMenuScale.value = readContextMenuScale();
+  const menuWidth = scaledMenuWidth(200);
+  const menuHeight = Math.round(140 * contextMenuScale.value);
   let x = event.clientX;
   let y = event.clientY;
   if (x + menuWidth > window.innerWidth) {
@@ -924,8 +985,9 @@ function onStashBadgeContextMenu(event: MouseEvent, stashes: (StashInfo & { pare
   }
   stashCtxItems.value = stashes;
   stashCtxItem.value = null;
-  const menuWidth = 220;
-  const menuHeight = 60 + stashes.length * 72;
+  contextMenuScale.value = readContextMenuScale();
+  const menuWidth = scaledMenuWidth(220);
+  const menuHeight = Math.round((60 + stashes.length * 72) * contextMenuScale.value);
   let x = event.clientX;
   let y = event.clientY;
   if (x + menuWidth > window.innerWidth) x = window.innerWidth - menuWidth - 8;
@@ -1218,8 +1280,9 @@ const ctxHeadHistoryRelation = computed(() => {
 function onWorkingChangesContextMenu(event: MouseEvent) {
   event.preventDefault();
   event.stopPropagation();
-  const menuWidth = 300;
-  const menuHeight = 142;
+  contextMenuScale.value = readContextMenuScale();
+  const menuWidth = scaledMenuWidth(300);
+  const menuHeight = Math.round(142 * contextMenuScale.value);
   let x = event.clientX;
   let y = event.clientY;
   if (x + menuWidth > window.innerWidth) x = Math.max(8, window.innerWidth - menuWidth - 8);
@@ -1238,7 +1301,8 @@ function onWorkingChangesContextMenu(event: MouseEvent) {
 function onCtx(e: MouseEvent, commit: CommitInfo) {
   e.preventDefault();
   ctxCommit.value = commit;
-  const menuWidth = 360;
+  contextMenuScale.value = readContextMenuScale();
+  const menuWidth = scaledMenuWidth(360);
   const menuMaxHeight = window.innerHeight * 0.8;
   let x = e.clientX;
   let y = e.clientY;
@@ -1721,8 +1785,10 @@ onMounted(() => {
   globalThis.addEventListener("gitswamp-focus-head-commit", onFocusHeadCommit as EventListener);
   globalThis.addEventListener("gitswamp-exit-graph-isolation", onExitGraphIsolation as EventListener);
   globalThis.addEventListener("resize", updateCompactWorkingLabel);
-  window.addEventListener("focus", scheduleGraphRepaint);
-  document.addEventListener("visibilitychange", scheduleGraphRepaint);
+  window.addEventListener("focus", scheduleSettledGraphRepaint);
+  window.addEventListener("pageshow", scheduleSettledGraphRepaint);
+  document.addEventListener("visibilitychange", scheduleSettledGraphRepaint);
+  void listenForNativeWindowRepaints();
   if (typeof ResizeObserver !== "undefined") {
     viewportObserver = new ResizeObserver(syncGraphViewport);
     if (scrollContainer.value) viewportObserver.observe(scrollContainer.value);
@@ -1733,9 +1799,14 @@ onMounted(() => {
 });
 onUnmounted(() => {
   viewportObserver?.disconnect();
+  graphUnmounted = true;
   if (repaintFrame !== null) cancelAnimationFrame(repaintFrame);
-  window.removeEventListener("focus", scheduleGraphRepaint);
-  document.removeEventListener("visibilitychange", scheduleGraphRepaint);
+  if (settleRepaintTimer) clearTimeout(settleRepaintTimer);
+  nativeWindowUnlisteners.forEach(unlisten => unlisten());
+  nativeWindowUnlisteners = [];
+  window.removeEventListener("focus", scheduleSettledGraphRepaint);
+  window.removeEventListener("pageshow", scheduleSettledGraphRepaint);
+  document.removeEventListener("visibilitychange", scheduleSettledGraphRepaint);
   if (scrollPersistTimer) {
     clearTimeout(scrollPersistTimer);
     scrollPersistTimer = null;
@@ -2441,8 +2512,8 @@ onUnmounted(() => {
     <Teleport to="body">
       <div
         v-if="refCtxVisible && refCtxRef"
-        class="fixed z-[120] w-[280px] max-w-[calc(100vw-16px)] max-h-[min(480px,calc(100vh-16px))] overflow-auto bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl p-1.5 text-[10px] text-[var(--foreground)]"
-        :style="{ left: refCtxX + 'px', top: refCtxY + 'px' }"
+        class="ctx-menu fixed z-[120] max-w-[calc(100vw-16px)] max-h-[min(480px,calc(100vh-16px))] overflow-auto bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl p-1.5 text-[var(--foreground)]"
+        :style="{ left: refCtxX + 'px', top: refCtxY + 'px', width: scaledMenuWidth(280) + 'px' }"
         @click.stop
       >
         <template v-if="refCtxRef.kind === 'branch'">
@@ -2477,34 +2548,34 @@ onUnmounted(() => {
 
       <div
         v-if="stashCtxVisible && (stashCtxItem || stashCtxItems.length > 0)"
-        class="fixed z-[125] min-w-[200px] bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl py-1 text-[11px] text-[var(--foreground)]"
-        :style="{ left: stashCtxX + 'px', top: stashCtxY + 'px' }"
+        class="ctx-menu fixed z-[125] max-w-[calc(100vw-16px)] bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl py-1 text-[var(--foreground)]"
+        :style="{ left: stashCtxX + 'px', top: stashCtxY + 'px', minWidth: scaledMenuWidth(200) + 'px' }"
         @click.stop
       >
         <template v-if="stashCtxItems.length > 0">
-          <div class="px-3 py-1 text-[10px] text-[var(--muted-foreground)] border-b border-[var(--border)] mb-1 flex items-center gap-1">
+          <div class="px-3 py-1 ctx-meta text-[var(--muted-foreground)] border-b border-[var(--border)] mb-1 flex items-center gap-1">
             <svg class="w-3 h-3 opacity-60" viewBox="0 0 16 16" fill="currentColor"><path d="M2 5.5A1.5 1.5 0 013.5 4h9A1.5 1.5 0 0114 5.5v6A1.5 1.5 0 0112.5 13h-9A1.5 1.5 0 012 11.5v-6zm2 1v4h8v-4H4z"/></svg>
             {{ stashCtxItems.length }} stashes — choose action
           </div>
           <div v-for="s in stashCtxItems" :key="s.index" class="border-b border-[var(--border)]/40 last:border-0">
-            <div class="px-3 py-1 text-[9px] text-[#f59e0b] font-mono font-semibold opacity-80">
+            <div class="px-3 py-1 ctx-meta text-[#f59e0b] font-mono font-semibold opacity-80">
               stash@{{ '{' + s.index + '}' }}
               <span v-if="s.message" class="text-[var(--muted-foreground)] font-normal normal-case ml-1 truncate inline-block max-w-[130px] align-bottom">{{ s.message }}</span>
             </div>
             <div class="flex pb-1">
-              <button class="flex-1 text-center py-1 hover:bg-[var(--primary)]/15 text-[10px] transition-colors flex items-center justify-center gap-0.5" @click="stashAction('view', s)">
+              <button class="flex-1 text-center py-1 hover:bg-[var(--primary)]/15 ctx-meta transition-colors flex items-center justify-center gap-0.5" @click="stashAction('view', s)">
                 <svg class="w-2.5 h-2.5 opacity-50" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8C3 4.5 5.3 2.5 8 2.5S13 4.5 14.5 8C13 11.5 10.7 13.5 8 13.5S3 11.5 1.5 8z"/></svg>
                 View
               </button>
-              <button class="flex-1 text-center py-1 hover:bg-[#f59e0b]/15 text-[#f59e0b] text-[10px] font-medium transition-colors" @click="stashAction('pop', s)">Pop</button>
-              <button class="flex-1 text-center py-1 hover:bg-[var(--primary)]/15 text-[10px] transition-colors" @click="stashAction('apply', s)">Apply</button>
-              <button class="flex-1 text-center py-1 hover:bg-[#ef4444]/15 text-[#ef4444] text-[10px] transition-colors" @click="stashAction('drop', s)">Drop</button>
+              <button class="flex-1 text-center py-1 hover:bg-[#f59e0b]/15 text-[#f59e0b] ctx-meta font-medium transition-colors" @click="stashAction('pop', s)">Pop</button>
+              <button class="flex-1 text-center py-1 hover:bg-[var(--primary)]/15 ctx-meta transition-colors" @click="stashAction('apply', s)">Apply</button>
+              <button class="flex-1 text-center py-1 hover:bg-[#ef4444]/15 text-[#ef4444] ctx-meta transition-colors" @click="stashAction('drop', s)">Drop</button>
             </div>
           </div>
         </template>
 
         <template v-else-if="stashCtxItem">
-          <div class="px-3 py-1 text-[10px] text-[var(--muted-foreground)] border-b border-[var(--border)] mb-1">
+          <div class="px-3 py-1 ctx-meta text-[var(--muted-foreground)] border-b border-[var(--border)] mb-1">
             stash@{{ '{' + stashCtxItem.index + '}' }}
             <span v-if="stashCtxItem.message" class="ml-1 text-[var(--foreground)]/60 truncate">{{ stashCtxItem.message }}</span>
           </div>
@@ -2521,9 +2592,8 @@ onUnmounted(() => {
 
       <div
         v-if="ctxVisible"
-        class="fixed z-[100] bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl p-1.5 text-[10px] text-[var(--foreground)] max-h-[80vh] overflow-y-auto"
-        :class="ctxWorkingChanges ? 'w-[300px]' : 'w-[360px]'"
-        :style="{ left: ctxX + 'px', top: ctxY + 'px' }"
+        class="ctx-menu fixed z-[100] max-w-[calc(100vw-16px)] bg-[var(--popover)] border border-[var(--border)] rounded-lg shadow-2xl p-1.5 text-[var(--foreground)] max-h-[80vh] overflow-y-auto"
+        :style="{ left: ctxX + 'px', top: ctxY + 'px', width: scaledMenuWidth(ctxWorkingChanges ? 300 : 360) + 'px' }"
         @click.stop
       >
         <template v-if="ctxWorkingChanges">
@@ -2826,6 +2896,14 @@ onUnmounted(() => {
 }
 @keyframes rotateBorder {
   to { --a: 360deg; }
+}
+.ctx-menu {
+  /* Base text for teleported menus: tracks the commit message font scale. */
+  font-size: var(--commit-message-font-size, 11px);
+  line-height: 1.3;
+}
+.ctx-meta {
+  font-size: calc(var(--commit-message-font-size, 11px) - 1px);
 }
 .ctx-item {
   width: 100%;

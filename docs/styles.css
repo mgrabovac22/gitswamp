@@ -3943,3 +3943,60 @@ kbd {
     transform: none;
   }
 }
+
+/* ---- Scroll performance ------------------------------------------------
+   These overrides keep scrolling smooth while the page is still loading:
+   - the grain texture is rasterised once as a 200px tile on its own layer
+     instead of running an SVG turbulence filter over the whole viewport;
+   - fixed layers no longer use mix-blend-mode, which forced the whole page
+     into a blend group on every scroll frame;
+   - cards that float continuously are nearly opaque, so they no longer
+     re-blur the content behind them on every frame;
+   - pulsing elements animate transform only, never box-shadow on a blur;
+   - sections that are off screen pause their decorative animations
+     (app.js toggles .is-offscreen). */
+.noise {
+  background-size: 200px 200px;
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+.cursor-glow {
+  mix-blend-mode: normal;
+  will-change: transform, opacity;
+}
+
+.site-header {
+  transition: background 0.35s ease, border-color 0.35s ease;
+}
+
+.site-header.scrolled {
+  background: rgba(5, 11, 7, 0.86);
+  -webkit-backdrop-filter: blur(10px) saturate(1.15);
+  backdrop-filter: blur(10px) saturate(1.15);
+}
+
+.float-card,
+.about-card,
+.mobile-float {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.orb,
+.topo,
+.phone-glow {
+  will-change: transform;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.04); }
+}
+
+.is-offscreen,
+.is-offscreen *,
+.is-offscreen *::before,
+.is-offscreen *::after {
+  animation-play-state: paused !important;
+}

@@ -250,3 +250,52 @@ fn load_public_key_rejects_missing_directory_and_incomplete_public_keys() {
     fs::write(&empty, "ssh-ed25519").unwrap();
     assert!(Service::load_ssh_public_key_from_file(empty.to_str().unwrap()).is_err());
 }
+
+#[test]
+fn github_query_matching_requires_every_term() {
+    let item = json!({"full_name": "acme/frontend-app", "description": "Customer portal", "owner": {"login": "acme"}});
+    assert!(Service::github_repo_matches_query(&item, ""));
+    assert!(Service::github_repo_matches_query(&item, "acme frontend"));
+    assert!(Service::github_repo_matches_query(&item, "ACME/portal"));
+    assert!(!Service::github_repo_matches_query(&item, "acme backend"));
+    assert_eq!(Service::github_query_terms(" Acme, frontend ; api/ "), vec!["acme", "frontend", "api"]);
+}
+
+#[test]
+fn github_public_search_targets_the_organisation_for_single_words() {
+    assert!(Service::github_public_search_queries("   ").is_empty());
+    assert_eq!(
+        Service::github_public_search_queries("acme"),
+        vec!["user:acme".to_string(), "acme in:name,description".to_string()]
+    );
+    assert_eq!(
+        Service::github_public_search_queries("acme api"),
+        vec!["user:acme api".to_string(), "acme api in:name,description".to_string()]
+    );
+}
+
+#[test]
+fn github_results_rank_access_then_permission_then_relevance() {
+    let repo = |name: &str, owner: &str, permission: &str, public: bool, stars: u32| crate::models::GithubRepo {
+        full_name: format!("{owner}/{name}"),
+        clone_url: format!("https://github.com/{owner}/{name}.git"),
+        description: String::new(),
+        is_private: false,
+        stars,
+        owner_login: owner.to_string(),
+        owner_type: "Organization".to_string(),
+        viewer_login: "me".to_string(),
+        viewer_permission: permission.to_string(),
+        is_public_search_result: public,
+    };
+    let mut repos = vec![
+        repo("popular", "stranger", "", true, 900),
+        repo("docs", "acme", "read", false, 3),
+        repo("api", "acme", "push", false, 1),
+        repo("tool", "acme", "admin", false, 0),
+        repo("acme-cli", "other", "admin", false, 50),
+    ];
+    Service::sort_github_repos(&mut repos, "acme");
+    let names: Vec<_> = repos.iter().map(|r| r.full_name.as_str()).collect();
+    assert_eq!(names, vec!["acme/tool", "other/acme-cli", "acme/api", "acme/docs", "stranger/popular"]);
+}

@@ -3,6 +3,7 @@ import { isTauri } from "@tauri-apps/api/core"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 
 import AppView from "@/view/AppView.vue"
+import { installContextMenuGuard } from "@/app/contextMenuGuard"
 
 import "@/styles/index.css"
 
@@ -45,6 +46,9 @@ async function revealNativeWindow() {
 }
 
 export function mountApp() {
+  // No "Back / Reload / Inspect" webview menu where GitSwamp has no menu of its own (issue #9).
+  installContextMenuGuard(window, { allowShiftOverride: import.meta.env.DEV })
+
   try {
     createApp(AppView).mount("#app")
   } catch (error) {

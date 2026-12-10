@@ -28,7 +28,8 @@ describe("Clone dialog", () => {
     const { wrapper, url, folder, submit } = await cloneForm();
     await submit().trigger("click");
     const [source, parent, shallow, customFolder, done] = wrapper.emitted("clone")![0];
-    expect([source, parent, shallow, customFolder]).toEqual(["https://github.com/owner/project/", "/repos", false, "project-copy"]);
+    // The trailing slash pasted from the browser is dropped before cloning (issue #27).
+    expect([source, parent, shallow, customFolder]).toEqual(["https://github.com/owner/project", "/repos", false, "project-copy"]);
     (done as (ok: boolean) => void)(true);
     await wrapper.setProps({ visible: false });
     await wrapper.setProps({ visible: true });
@@ -47,10 +48,35 @@ describe("Clone dialog", () => {
     done(false, "Repository not found.");
     await nextTick();
     expect(wrapper.text()).toContain("Repository not found.");
-    expect((url().element as HTMLInputElement).value).toBe("https://github.com/owner/project/");
+    expect((url().element as HTMLInputElement).value).toBe("https://github.com/owner/project");
     expect((folder().element as HTMLInputElement).value).toBe("project-copy");
     expect(submit().attributes("disabled")).toBeUndefined();
     await submit().trigger("click");
     expect(wrapper.emitted("clone")).toHaveLength(2);
+  });
+
+  it("normalises browser-copied URLs and clears the URL only after a successful clone (issues #27, #28)", async () => {
+    const { wrapper, url, submit } = await cloneForm();
+    await url().setValue("  https://gitlab.com/group/sub/project.git//  ");
+    await submit().trigger("click");
+    const [source, , , , done] = wrapper.emitted("clone")![0];
+    expect(source).toBe("https://gitlab.com/group/sub/project.git");
+    expect((url().element as HTMLInputElement).value).toBe("https://gitlab.com/group/sub/project.git");
+    (done as (ok: boolean) => void)(true);
+    await nextTick();
+    expect((url().element as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps SSH remotes and local paths as typed apart from surrounding whitespace", async () => {
+    const { wrapper, url, submit } = await cloneForm();
+    await url().setValue(" git@github.com:owner/project.git/ ");
+    await submit().trigger("click");
+    expect(wrapper.emitted("clone")![0][0]).toBe("git@github.com:owner/project.git");
+    const done = wrapper.emitted("clone")![0][4] as (ok: boolean, error: string) => void;
+    done(false, "boom");
+    await nextTick();
+    await url().setValue("/srv/git/project/");
+    await submit().trigger("click");
+    expect(wrapper.emitted("clone")![1][0]).toBe("/srv/git/project/");
   });
 });

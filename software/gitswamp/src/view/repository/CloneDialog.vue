@@ -15,6 +15,7 @@ import {
 } from "lucide-vue-next";
 import type { AzureRepo, BitbucketRepo, GithubRepo, GitlabRepo } from "@/types";
 import { defaultRepositoryDirectory, rememberCloneDirectory } from "./repositoryDirectory";
+import { normalizeCloneUrl } from "@/features/repository/batch-clone/repositoryLinks";
 import AzureDevOpsIcon from "@/shared/ui/AzureDevOpsIcon.vue";
 import BitbucketIcon from "@/shared/ui/BitbucketIcon.vue";
 import CloseIconButton from "@/shared/ui/CloseIconButton.vue";
@@ -485,9 +486,12 @@ async function onClone() {
   cloning.value = true;
   cloneError.value = null;
   const customFolderName = cloneFolderName.value.trim() || null;
+  // Trailing slashes copied from the browser broke cloning (issue #27).
+  const url = normalizeCloneUrl(cloneUrl.value);
+  cloneUrl.value = url;
   emit(
     "clone",
-    cloneUrl.value.trim(),
+    url,
     clonePath.value.trim(),
     shallowClone.value,
     customFolderName,

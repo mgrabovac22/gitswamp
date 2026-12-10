@@ -782,7 +782,7 @@ const commitBuilderScopes = computed(() => {
     "ci",
     "deps",
   ]
-    .map((scope) => scope.trim().toLowerCase())
+    .map((scope) => (scope ?? "").trim().toLowerCase())
     .filter((scope) => scope.length > 0 && scope !== "general");
   return Array.from(new Set(scopes));
 });

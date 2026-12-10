@@ -2,15 +2,17 @@ import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import CommandPalette from "@/view/shell/CommandPalette.vue";
 
+type PaletteTone = "default" | "success" | "warning" | "danger";
+
 enableAutoUnmount(afterEach);
 
 function actions() {
   return [
     { id: "stage", label: "Stage all", description: "Stage every change", keywords: ["add", "index"], run: vi.fn() },
     { id: "checkout", label: "Checkout main", shortcut: "Ctrl+B", run: vi.fn() },
-    { id: "danger", label: "Delete branch", tone: "danger", run: vi.fn() },
-    { id: "success", label: "Push branch", tone: "success", run: vi.fn() },
-    { id: "warning", label: "Reset hard", tone: "warning", run: vi.fn() },
+    { id: "danger", label: "Delete branch", tone: "danger" as PaletteTone, run: vi.fn() },
+    { id: "success", label: "Push branch", tone: "success" as PaletteTone, run: vi.fn() },
+    { id: "warning", label: "Reset hard", tone: "warning" as PaletteTone, run: vi.fn() },
     { id: "disabled", label: "Disabled action", disabled: true, run: vi.fn() },
   ];
 }

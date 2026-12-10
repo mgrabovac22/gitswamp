@@ -52,6 +52,6 @@ describe("themeCatalog", () => {
   });
 
   it("contains the expected number of options", () => {
-    expect(APP_THEME_OPTIONS).toHaveLength(69);
+    expect(APP_THEME_OPTIONS).toHaveLength(77);
   });
 });

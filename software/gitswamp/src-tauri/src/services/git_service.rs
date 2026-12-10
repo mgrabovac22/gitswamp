@@ -35,6 +35,33 @@ fn clone_folder_from_path(path: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Remote clone sources are normalised before they reach libgit2: a trailing
+/// `/` (copied from the browser address bar) makes the smart-HTTP endpoint
+/// `.../repo//info/refs`, which servers answer with misleading authentication
+/// or "not found" errors (issue #27). Local paths are left untouched.
+pub(crate) fn normalize_clone_source(source: &str) -> String {
+    let trimmed = source.trim();
+    let is_scp_like = !trimmed.contains("://")
+        && trimmed
+            .split_once(':')
+            .is_some_and(|(prefix, rest)| {
+                prefix.contains('@') && !prefix.contains(['/', '\\']) && !rest.is_empty()
+            });
+    let is_remote_url = trimmed.contains("://") && !trimmed.to_ascii_lowercase().starts_with("file://");
+    if !is_remote_url && !is_scp_like {
+        return trimmed.to_string();
+    }
+    if trimmed.contains(['?', '#']) {
+        return trimmed.to_string();
+    }
+    let without_slashes = trimmed.trim_end_matches('/');
+    // Keep at least "scheme://host" intact.
+    if without_slashes.ends_with(':') || without_slashes.ends_with("://") || without_slashes.is_empty() {
+        return trimmed.to_string();
+    }
+    without_slashes.to_string()
+}
+
 fn default_clone_folder(source: &str) -> Option<String> {
     if source.contains("://") {
         let url = url::Url::parse(source).ok()?;
@@ -2228,7 +2255,8 @@ impl GitService {
     where
         F: FnMut(CloneProgressUpdate),
     {
-        let url = url.trim();
+        let normalized_url = normalize_clone_source(url);
+        let url = normalized_url.as_str();
         if url.is_empty() {
             return Err("Enter a repository URL or path to clone.".to_string());
         }
@@ -2253,7 +2281,27 @@ impl GitService {
             return Err("Folder name is invalid.".to_string());
         }
 
-        let dest = Path::new(path).join(selected_name);
+        let base = Path::new(path.trim());
+        if base.as_os_str().is_empty() {
+            return Err("Choose a folder to clone into.".to_string());
+        }
+        // The default clone folder (e.g. ~/Repozitoriji) may not exist yet on a
+        // fresh machine; create it instead of failing with an IO error.
+        if !base.exists() {
+            std::fs::create_dir_all(base)
+                .map_err(|e| format!("Could not create clone folder {}: {e}", base.display()))?;
+        }
+        let dest = base.join(selected_name);
+        if dest.exists()
+            && std::fs::read_dir(&dest)
+                .map(|mut entries| entries.next().is_some())
+                .unwrap_or(true)
+        {
+            return Err(format!(
+                "A folder named \"{selected_name}\" already exists in {} and is not empty. Pick another folder name or location.",
+                base.display()
+            ));
+        }
 
         let clone_url = url.to_string();
         let destination = dest.to_string_lossy().to_string();
@@ -3223,8 +3271,9 @@ impl GitService {
         token: &str,
         query: &str,
         include_public: bool,
+        force_refresh: bool,
     ) -> Result<Vec<GithubRepo>, String> {
-        IntegrationService::search_github_repos(token, query, include_public)
+        IntegrationService::search_github_repos(token, query, include_public, force_refresh)
     }
 
     pub fn search_github_enterprise_repos(
@@ -3232,8 +3281,9 @@ impl GitService {
         token: &str,
         query: &str,
         include_public: bool,
+        force_refresh: bool,
     ) -> Result<Vec<GithubRepo>, String> {
-        IntegrationService::search_github_enterprise_repos(domain, token, query, include_public)
+        IntegrationService::search_github_enterprise_repos(domain, token, query, include_public, force_refresh)
     }
 
     pub fn verify_github_enterprise_token(domain: &str, token: &str) -> Result<String, String> {
@@ -3455,6 +3505,42 @@ impl GitService {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_clone_source_strips_trailing_slashes_from_remote_urls_only() {
+        for (source, expected) in [
+            ("https://github.com/owner/project/", "https://github.com/owner/project"),
+            ("  https://github.com/owner/project.git//  ", "https://github.com/owner/project.git"),
+            ("https://github.com/owner/project", "https://github.com/owner/project"),
+            ("ssh://git@host/owner/project/", "ssh://git@host/owner/project"),
+            ("git@github.com:owner/project.git/", "git@github.com:owner/project.git"),
+            ("https://host/owner/project/?ref=x", "https://host/owner/project/?ref=x"),
+            ("/home/dev/local.git/", "/home/dev/local.git/"),
+            (r"C:\repos\project\", r"C:\repos\project\"),
+            ("file:///home/dev/project/", "file:///home/dev/project/"),
+        ] {
+            assert_eq!(normalize_clone_source(source), expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn clone_rejects_non_empty_destination_with_a_clear_message() {
+        let base = unique_temp_repo_path("clone-existing");
+        let target = base.join("project");
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("README.md"), "x").unwrap();
+        let error = GitService::clone_repo_with_progress(
+            "https://example.invalid/owner/project/",
+            base.to_str().unwrap(),
+            false,
+            None,
+            None,
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn default_clone_folder_handles_url_and_path_syntax() {

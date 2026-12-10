@@ -116,8 +116,7 @@ describe("CommitGraph coverage", () => {
 
     await rowBySha(wrapper, mid.sha).trigger("contextmenu");
     await menuButton(wrapper, "Create branch here").trigger("click");
-    // Some builds emit createBranch with sha, others route differently; assert action was handled.
-    expect(wrapper.emitted("createBranch")?.[0]?.[0] === mid.sha || wrapper.emitted("requestPatch") === undefined).toBe(true);
+    expect(wrapper.emitted("createBranchAt")?.[0]).toEqual([mid.sha]);
 
     await rowBySha(wrapper, mid.sha).trigger("contextmenu");
     await menuButton(wrapper, "Cherry-pick commit").trigger("click");
@@ -125,16 +124,16 @@ describe("CommitGraph coverage", () => {
 
     await rowBySha(wrapper, mid.sha).trigger("contextmenu");
     await menuButton(wrapper, "Revert commit").trigger("click");
-    expect(wrapper.emitted("revertCommit")?.[0]).toEqual([mid.sha]);
+    expect(wrapper.emitted("revert")?.[0]).toEqual([mid.sha]);
 
     await rowBySha(wrapper, mid.sha).trigger("contextmenu");
-    await menuButton(wrapper, "Reset current branch to this commit").trigger("click");
-    await menuButton(wrapper, "Soft - move HEAD").trigger("click");
-    expect(wrapper.emitted("resetToCommit")?.[0]).toEqual([{ sha: mid.sha, mode: "soft" }]);
+    await menuButton(wrapper, "Reset main to this commit").trigger("click");
+    await menuButton(wrapper, "Soft — move HEAD").trigger("click");
+    expect(wrapper.emitted("resetSoft")?.[0]).toEqual([mid.sha]);
   });
 
   it("handles working changes context menu actions", async () => {
-    const wrapper = mountGraph({ hasWorkingChanges: true, aheadCount: 2, behindCount: 1 });
+    const wrapper = mountGraph({ hasWorkingChanges: true });
     const wc = wrapper.findAll("span").find((s) => s.text().includes("Working"));
     expect(wc).toBeTruthy();
     await wc!.trigger("contextmenu");

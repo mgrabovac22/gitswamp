@@ -60,6 +60,13 @@ export type AppPalettePreference =
   | "sky-light"
   | "lemon-grove-light"
   | "blush-gray-light"
+  | "carbon-contrast"
+  | "high-contrast-dark"
+  | "glacier-night"
+  | "ember-slate"
+  | "moonlit-plum"
+  | "jade-ink"
+  | "indigo-terminal"
   | "neon-grid"
   | "solar-flare"
   | "vaporwave"
@@ -129,6 +136,13 @@ export const APP_THEME_OPTIONS: AppThemeOption[] = [
   { id: "sky-light", label: "Sky Light", mode: "light", group: "light" },
   { id: "lemon-grove-light", label: "Lemon Grove Light", mode: "light", group: "light" },
   { id: "blush-gray-light", label: "Blush Gray Light", mode: "light", group: "light" },
+  { id: "carbon-contrast", label: "Carbon Contrast", mode: "dark", group: "dark" },
+  { id: "high-contrast-dark", label: "High Contrast Dark", mode: "dark", group: "dark" },
+  { id: "glacier-night", label: "Glacier Night", mode: "dark", group: "dark" },
+  { id: "ember-slate", label: "Ember Slate", mode: "dark", group: "dark" },
+  { id: "moonlit-plum", label: "Moonlit Plum", mode: "dark", group: "dark" },
+  { id: "jade-ink", label: "Jade Ink", mode: "dark", group: "dark" },
+  { id: "indigo-terminal", label: "Indigo Terminal", mode: "dark", group: "dark" },
   { id: "neon-grid", label: "Neon Grid", mode: "dark", group: "special" },
   { id: "solar-flare", label: "Solar Flare", mode: "dark", group: "special" },
   { id: "vaporwave", label: "Vaporwave", mode: "dark", group: "special" },

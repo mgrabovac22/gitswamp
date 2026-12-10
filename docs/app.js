@@ -489,16 +489,40 @@ async function initDownloads() {
 }
 
 function initHeader() {
-  const update = () => {
-    const scrollTop = window.scrollY || document.documentElement.scrollTop;
-    if (nodes.header) nodes.header.classList.toggle("scrolled", scrollTop > 24);
-    const max = document.documentElement.scrollHeight - window.innerHeight;
-    const progress = max > 0 ? Math.min(scrollTop / max, 1) : 0;
-    if (nodes.progress) nodes.progress.style.transform = `scaleX(${progress})`;
+  // Scroll events fire faster than frames. Reading scrollHeight on every one forced a
+  // synchronous layout while images and fonts were still arriving, which made scrolling
+  // stutter during page load. Measure the page only when its size changes and write
+  // at most once per frame.
+  let maxScroll = 0;
+  let frame = 0;
+  let scrolled = null;
+  const measure = () => {
+    maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
   };
-  update();
-  window.addEventListener("scroll", update, { passive: true });
-  window.addEventListener("resize", update);
+  const paint = () => {
+    frame = 0;
+    const scrollTop = window.scrollY || document.documentElement.scrollTop;
+    const isScrolled = scrollTop > 24;
+    if (nodes.header && isScrolled !== scrolled) {
+      scrolled = isScrolled;
+      nodes.header.classList.toggle("scrolled", isScrolled);
+    }
+    const progress = maxScroll > 0 ? Math.min(scrollTop / maxScroll, 1) : 0;
+    if (nodes.progress) nodes.progress.style.transform = `scaleX(${progress.toFixed(4)})`;
+  };
+  const schedule = () => {
+    if (!frame) frame = requestAnimationFrame(paint);
+  };
+  const remeasure = () => {
+    measure();
+    schedule();
+  };
+  measure();
+  paint();
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", remeasure, { passive: true });
+  window.addEventListener("load", remeasure, { once: true });
+  if ("ResizeObserver" in window) new ResizeObserver(remeasure).observe(document.body);
 }
 
 function initNavigation() {
@@ -602,20 +626,39 @@ function initCounters() {
 function initStageParallax() {
   if (!nodes.stage || !window.matchMedia("(pointer: fine)").matches) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  const update = (event) => {
-    const rect = nodes.stage.getBoundingClientRect();
-    const x = (event.clientX - rect.left) / rect.width;
-    const y = (event.clientY - rect.top) / rect.height;
+  // One layout read per hover and one style write per frame, instead of both per pointer event.
+  let rect = null;
+  let frame = 0;
+  let lastEvent = null;
+  const apply = () => {
+    frame = 0;
+    if (!lastEvent) return;
+    rect = rect || nodes.stage.getBoundingClientRect();
+    const x = (lastEvent.clientX - rect.left) / rect.width;
+    const y = (lastEvent.clientY - rect.top) / rect.height;
     const mx = Math.max(-1, Math.min(1, (x - 0.5) * 2));
     const my = Math.max(-1, Math.min(1, (y - 0.5) * 2));
     nodes.stage.style.setProperty("--mx", mx.toFixed(3));
     nodes.stage.style.setProperty("--my", my.toFixed(3));
   };
-  nodes.stage.addEventListener("pointermove", update);
+  nodes.stage.addEventListener("pointerenter", () => {
+    rect = null;
+  });
+  nodes.stage.addEventListener("pointermove", (event) => {
+    lastEvent = event;
+    if (!frame) frame = requestAnimationFrame(apply);
+  }, { passive: true });
   nodes.stage.addEventListener("pointerleave", () => {
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    lastEvent = null;
+    rect = null;
     nodes.stage.style.setProperty("--mx", "0");
     nodes.stage.style.setProperty("--my", "0");
   });
+  window.addEventListener("scroll", () => {
+    rect = null;
+  }, { passive: true });
 }
 
 function initCursorGlow() {
@@ -641,12 +684,28 @@ function initCursorGlow() {
 function initCardGlow() {
   if (!window.matchMedia("(pointer: fine)").matches) return;
   qsa(".bento-card").forEach((card) => {
+    let rect = null;
+    let frame = 0;
+    let lastEvent = null;
+    const apply = () => {
+      frame = 0;
+      if (!lastEvent) return;
+      rect = rect || card.getBoundingClientRect();
+      const x = ((lastEvent.clientX - rect.left) / rect.width) * 100;
+      const y = ((lastEvent.clientY - rect.top) / rect.height) * 100;
+      card.style.setProperty("--gx", `${x.toFixed(1)}%`);
+      card.style.setProperty("--gy", `${y.toFixed(1)}%`);
+    };
+    card.addEventListener("pointerenter", () => {
+      rect = null;
+    });
     card.addEventListener("pointermove", (event) => {
-      const rect = card.getBoundingClientRect();
-      const x = ((event.clientX - rect.left) / rect.width) * 100;
-      const y = ((event.clientY - rect.top) / rect.height) * 100;
-      card.style.setProperty("--gx", `${x}%`);
-      card.style.setProperty("--gy", `${y}%`);
+      lastEvent = event;
+      if (!frame) frame = requestAnimationFrame(apply);
+    }, { passive: true });
+    card.addEventListener("pointerleave", () => {
+      lastEvent = null;
+      rect = null;
     });
   });
 }
@@ -728,10 +787,49 @@ function initPaletteDemo() {
     typeQuery(items[active].dataset.query || "", cycle);
   };
 
-  setActive(0);
-  typeQuery(items[0].dataset.query || "", () => {
-    timer = setTimeout(cycle, 1300);
+  // The typing loop rewrote text every ~70 ms forever, even off screen. Run it only
+  // while the demo is visible and the tab is in front.
+  let onScreen = !("IntersectionObserver" in window);
+  let running = false;
+  const start = () => {
+    if (running || !onScreen || document.hidden) return;
+    running = true;
+    setActive(active);
+    typeQuery(items[active].dataset.query || "", () => {
+      timer = setTimeout(cycle, 1300);
+    });
+  };
+  const stop = () => {
+    running = false;
+    clearTimeout(timer);
+  };
+  if ("IntersectionObserver" in window) {
+    new IntersectionObserver((entries) => {
+      onScreen = entries.some((entry) => entry.isIntersecting);
+      if (onScreen) start();
+      else stop();
+    }, { rootMargin: "120px 0px" }).observe(demo);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) stop();
+    else start();
   });
+  setActive(0);
+  query.textContent = items[0].dataset.query || "";
+  start();
+}
+
+/**
+ * Pauses the decorative infinite animations (orbs, rings, floating cards, marquee)
+ * of every section that is off screen, so scrolling only pays for what is visible.
+ */
+function initAnimationPausing() {
+  const sections = qsa(".hero, .section, .site-footer");
+  if (!sections.length || !("IntersectionObserver" in window)) return;
+  const observer = new IntersectionObserver((entries) => {
+    entries.forEach((entry) => entry.target.classList.toggle("is-offscreen", !entry.isIntersecting));
+  }, { rootMargin: "200px 0px" });
+  sections.forEach((section) => observer.observe(section));
 }
 
 function initMobileDownload() {
@@ -763,6 +861,7 @@ function initMisc() {
   initCopyCommand();
   initToast();
   initPaletteDemo();
+  initAnimationPausing();
   initMobileDownload();
   fetchStars();
   initDownloads();

@@ -612,8 +612,8 @@ onUnmounted(() => {
               />
             </label>
 
-            <label class="flex flex-col gap-1">
-              <span class="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">Where to keep it</span>
+            <div class="flex flex-col gap-1" role="group" aria-labelledby="fast-script-sequence-scope">
+              <span id="fast-script-sequence-scope" class="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">Where to keep it</span>
               <div class="flex gap-2">
                 <button
                   type="button"
@@ -635,7 +635,7 @@ onUnmounted(() => {
                   All repositories
                 </button>
               </div>
-            </label>
+            </div>
           </div>
 
           <div class="grid gap-4 md:grid-cols-2">
@@ -941,8 +941,8 @@ onUnmounted(() => {
           </div>
 
           <div class="grid gap-3 sm:grid-cols-2">
-            <label class="flex flex-col gap-1">
-              <span class="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">Where to keep it</span>
+            <div class="flex flex-col gap-1" role="group" aria-labelledby="fast-script-scope">
+              <span id="fast-script-scope" class="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">Where to keep it</span>
               <div class="flex gap-2">
                 <button
                   type="button"
@@ -964,7 +964,7 @@ onUnmounted(() => {
                   All repositories
                 </button>
               </div>
-            </label>
+            </div>
 
             <div class="flex flex-col justify-end gap-1">
               <span class="text-[10px] font-medium uppercase tracking-wider text-[var(--muted-foreground)]">Runs with</span>

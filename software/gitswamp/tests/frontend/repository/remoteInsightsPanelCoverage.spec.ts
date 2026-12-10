@@ -131,7 +131,7 @@ describe("RemoteInsightsPanel", () => {
     await tabs[2]!.trigger("click");
     expect(wrapper.text()).toContain("a.ts");
     expect(wrapper.text()).toContain("+5");
-    expect(wrapper.text()).toContain("-2");
+    expect(wrapper.text()).toContain("−2");
     const fileBtn = wrapper.findAll("button").find((b) => b.text().includes("a.ts"));
     await fileBtn!.trigger("click");
     expect(openUrlMock).toHaveBeenCalledWith(samplePr.files[0]!.url);
@@ -213,7 +213,8 @@ describe("RemoteInsightsPanel", () => {
 
     await flushPromises();
     expect(wrapper.text()).toContain("New pull request");
-    expect(wrapper.text()).toContain("Merge feature into main");
+    const suggestedTitle = wrapper.get("input[maxlength='256']").element as HTMLInputElement;
+    expect(suggestedTitle.value).toBe("Merge feature into main");
 
     await vi.advanceTimersByTimeAsync(300);
     await flushPromises();

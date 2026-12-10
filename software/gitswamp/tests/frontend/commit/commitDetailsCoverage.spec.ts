@@ -14,7 +14,7 @@ const parent = "b".repeat(40);
 const baseCommit: CommitInfo = {
   sha,
   short_sha: sha.slice(0, 7),
-  message: "feat(ui): add details\n\nBody line",
+  message: "feat(ui): add details\n\nBody line\n\nCo-authored-by: Co Author <co@example.com>",
   author_name: "Ana Dev",
   author_email: "ana@example.com",
   committer_name: "Ana Dev",
@@ -98,7 +98,7 @@ describe("CommitDetails coverage", () => {
     await clickTab(wrapper, "Info");
     await flushPromises();
 
-    expect(wrapper.text()).toContain("Add details");
+    expect(wrapper.text()).toContain("feat(ui): add details");
     expect(wrapper.text()).toContain("Ana Dev");
     expect(wrapper.text()).toContain("Co Author");
     expect(wrapper.text()).toContain(baseCommit.sha);
@@ -112,7 +112,7 @@ describe("CommitDetails coverage", () => {
     expect((navigator.clipboard.writeText as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(baseCommit.sha);
 
     await clickTab(wrapper, "Changes");
-    await byText(wrapper, "div", "main.ts").trigger("click");
+    await wrapper.get('[data-commit-file-path="src/app/main.ts"]').trigger("click");
     expect(wrapper.emitted("viewDiff")?.[0]).toEqual([{ path: "src/app/main.ts", sha, staged: false }]);
   });
 
@@ -123,9 +123,9 @@ describe("CommitDetails coverage", () => {
       commitFiles: [{ path: "shared.ts", status: "modified", additions: 1, deletions: 1, commit_shas: [other.sha] }],
     });
     await clickTab(wrapper, "Changes");
-    expect(wrapper.text()).toContain("2 commits");
+    expect(wrapper.text()).toContain("Merged changed files");
     expect(wrapper.text()).toContain("commits:");
-    await byText(wrapper, "div", "shared.ts").trigger("click");
+    await wrapper.get('[data-commit-file-path="shared.ts"]').trigger("click");
     expect(wrapper.emitted("viewDiff")?.[0]).toEqual([{ path: "shared.ts", sha: other.sha, staged: false }]);
   });
 
@@ -135,7 +135,7 @@ describe("CommitDetails coverage", () => {
 
     await wrapper.get("button:has(svg.lucide-map)").trigger("click");
     expect(wrapper.text()).toContain("File Change Map");
-    expect(wrapper.text()).toContain("All folders");
+    expect(wrapper.text()).toContain("All changed files");
 
     const folderBtn = wrapper.findAll("button").find((b) => b.text().includes("src") && b.text().includes("file"));
     expect(folderBtn).toBeTruthy();
@@ -146,7 +146,7 @@ describe("CommitDetails coverage", () => {
     const clear = wrapper.findAll("button").find((b) => b.text() === "Clear");
     expect(clear).toBeTruthy();
     await clear!.trigger("click");
-    expect(wrapper.text()).toContain("All folders");
+    expect(wrapper.text()).toContain("All changed files");
     expect(wrapper.text()).toContain("logo.bin");
   });
 
@@ -172,7 +172,8 @@ describe("CommitDetails coverage", () => {
     const menu = wrapper.findAll("button").find((b) => b.text().includes("VS Code") || b.text().includes("Open in VS Code"));
     expect(menu).toBeTruthy();
     await menu!.trigger("click");
-    expect(wrapper.emitted("openFileInEditor")?.[0]).toEqual(["src/app/main.ts", "vscode"]);
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("open_file_with_editor", { path: repoPath, filePath: "src/app/main.ts", editor: "vscode" });
 
     // open menu again and use find file location
     await row!.trigger("contextmenu");
@@ -180,7 +181,8 @@ describe("CommitDetails coverage", () => {
     const find = wrapper.findAll("button").find((b) => b.text().includes("Find file location"));
     expect(find).toBeTruthy();
     await find!.trigger("click");
-    expect(ipc).toHaveBeenCalledWith("reveal_in_file_manager", { path: "src/app/main.ts" });
+    await flushPromises();
+    expect(ipc).toHaveBeenCalledWith("find_file_location", { path: repoPath, filePath: "src/app/main.ts" });
   });
 
   it("handles working changes actions, amend options, and conflict/manual resolve", async () => {
@@ -200,15 +202,17 @@ describe("CommitDetails coverage", () => {
     expect(wrapper.text()).toContain("Staged");
     expect(wrapper.text()).toContain("conflict.ts");
 
-    await byText(wrapper, "div", "conflict.ts").trigger("click");
+    await wrapper.get('button[title="Resolve conflict (line-by-line or simple)"]').trigger("click");
     expect(wrapper.emitted("manualResolve")).toEqual([["src/app/conflict.ts"]]);
 
-    const amend = wrapper.findAll("label").find((l) => l.text().includes("Amend"));
-    expect(amend).toBeTruthy();
-    await amend!.get("input[type='checkbox']").setValue(true);
+    // Amend mode is requested from the graph's context menu.
+    await wrapper.setProps({ amendModeRequested: true });
     await flushPromises();
-    expect(wrapper.text()).toContain("Reset author");
-    expect(wrapper.text()).toContain("Add signoff");
+    expect(wrapper.text()).toContain("Reset author to current identity");
+    expect(wrapper.text()).toContain("Add Signed-off-by");
+    expect(wrapper.text()).toContain("Amend Last Commit");
+    await wrapper.setProps({ amendModeRequested: false });
+    await flushPromises();
 
     await byText(wrapper, "button", "Stage All").trigger("click");
     expect(wrapper.emitted("stageAll")).toBeTruthy();
@@ -248,7 +252,8 @@ describe("CommitDetails coverage", () => {
     await flushPromises();
     expect((wrapper.get('input[placeholder="Commit message..."]').element as HTMLInputElement).value).toBe("");
 
-    const builderBtn = wrapper.findAll("button").find((b) => (b.attributes("title") || "").includes("Visual Commit Builder") || (b.attributes("aria-label") || "").includes("Visual Commit Builder"));
+    const builderLabel = (b: { attributes: (name: string) => string | undefined }) => `${b.attributes("title") || ""} ${b.attributes("aria-label") || ""}`.toLowerCase();
+    const builderBtn = wrapper.findAll("button").find((b) => builderLabel(b).includes("visual commit builder"));
     expect(builderBtn).toBeTruthy();
     await builderBtn!.trigger("click");
     await flushPromises();

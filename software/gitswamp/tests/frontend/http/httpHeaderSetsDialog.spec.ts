@@ -4,7 +4,7 @@ import { computed, ref } from "vue";
 import HttpHeaderSetsDialog from "@/features/repository/http-client/components/HttpHeaderSetsDialog.vue";
 import { emptyKeyValue } from "@/features/repository/http-client/httpClient.utils";
 import type { HttpClientController } from "@/features/repository/http-client/useHttpClient";
-import type { HttpHeaderDocument, HttpRequestDraft } from "@/features/repository/http-client/httpClient.types";
+import type { HttpHeaderDocument, HttpRequestDef } from "@/features/repository/http-client/httpClient.types";
 
 function document_(id: string, overrides: Partial<HttpHeaderDocument> = {}): HttpHeaderDocument {
   return {
@@ -20,9 +20,9 @@ function document_(id: string, overrides: Partial<HttpHeaderDocument> = {}): Htt
   };
 }
 
-function makeController(initial: HttpHeaderDocument[], request: Partial<HttpRequestDraft> | null = { headerDocumentIds: [], updatedAt: 0 }) {
+function makeController(initial: HttpHeaderDocument[], request: Partial<HttpRequestDef> | null = { headerDocumentIds: [], updatedAt: 0 }) {
   const docs = ref(initial);
-  const activeRequest = ref(request as HttpRequestDraft | null);
+  const activeRequest = ref(request as HttpRequestDef | null);
   const renameHeaderDocument = vi.fn((id: string, name: string) => {
     const target = docs.value.find((item) => item.id === id);
     if (target) target.name = name;
