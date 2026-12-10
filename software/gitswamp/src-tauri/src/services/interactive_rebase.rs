@@ -14,7 +14,6 @@ pub mod amend;
 
 static REBASE: Mutex<()> = Mutex::new(());
 const STATE: &str = "rebase-merge/gitswamp-messages";
-// Git owns the todo and recovery state. Install the plan only for the reviewed HEAD.
 const SEQUENCE: &str = r#"set -eu
 dir=${1%/*}
 cmp "$dir/orig-head" "$GITSWAMP_REBASE_TEMP/head"
@@ -335,7 +334,6 @@ pub fn start(
     require_clean(&repo)?;
     validate(&plan, steps)?;
     if plan.fast_forward {
-        // No local commits need rewriting. Let Git move the checked-out branch safely.
         GitRepository::git_cli_with_env(
             path,
             &[
@@ -369,7 +367,6 @@ fn execute(
 ) -> Result<Outcome, String> {
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let comment = prepare(temp.path(), plan, steps)?;
-    // Pin the selected range and disable config that could change the plan or other refs.
     let mut args = vec![
         "-c",
         "core.abbrev=40",
@@ -530,7 +527,6 @@ fn protect_local_paths<'a>(
             continue;
         }
         previous = Some(tree.id());
-        // Git's rebase can overwrite ignored files while visiting intermediate trees.
         for entry in &local {
             let path = entry.path().ok_or("Move untracked or ignored paths with non-UTF-8 names outside the repository before continuing.")?.trim_end_matches('/');
             if tree_contains_local_path(repo, &tree, path, ignore_case)? {
@@ -585,7 +581,6 @@ fn run(
     let editor = temp.join("editor.sh");
     write(&editor, EDITOR)?;
     let config = format!("core.commentChar={comment}");
-    // Set only a single comment token. An explicit commentString takes precedence on recent Git.
     let comment_string = format!("core.commentString={comment}");
     let mut git_args = vec![
         "-c",
@@ -986,7 +981,6 @@ mod tests {
                 perform_amend(f, &target, Drop, None).unwrap(),
                 Outcome::Conflict
             ));
-            // A fresh repo_info is how the UI restores its operation controls on reopen.
             let operation = GitService::repo_info(&f.path).unwrap().operation.unwrap();
             assert!(operation.visual_rebase && !operation.visual_rebase_editing);
             assert_eq!(
@@ -1477,7 +1471,6 @@ mod tests {
 
         let original_base = f.git(&["rev-parse", "db60555"]);
         f.git(&["switch", "-c", "verify-conflict", &base]);
-        // Replay an existing README change after a different version of the same region.
         fs::write(
             Path::new(&f.path).join("README.md"),
             "second test version\n",

@@ -99,7 +99,6 @@ export function mapGitlabRepos(items: GitlabRepoPayload[]): OrganisationRepoCand
     id: `gitlab:${repo.full_name.toLowerCase()}`,
     provider: "gitlab",
     fullName: repo.full_name,
-    // Nested groups: everything but the last segment is the owner.
     ownerName: repo.path_with_namespace.split("/").slice(0, -1).join("/") || ownerFromFullName(repo.full_name),
     repoName: repoFromFullName(repo.path_with_namespace || repo.full_name),
     ownerType: "organization",
@@ -229,10 +228,8 @@ export async function searchProviders(
 }
 
 const SEARCH_CACHE_TTL_MS = 2 * 60 * 1000;
-// Module level, so re-opening the dialog or switching tabs is instant.
 const searchCache = new Map<string, { at: number; repos: OrganisationRepoCandidate[] }>();
 
-/** A short, non-reversible marker so results from one account are never shown for another token. */
 function tokenFingerprint(token: string | null): string {
   if (!token) return "-";
   let hash = 0;

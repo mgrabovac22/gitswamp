@@ -799,9 +799,6 @@ watch(graphOverflowWidth, (overflow) => {
 
 type BranchHint = { branch: DisplayRef; hover: boolean };
 
-// Resolve branch hints and selected badges once per visible range. Hovering is
-// handled entirely by CSS so moving the mouse over rows never re-renders the
-// graph (and never interferes with commit selection).
 const branchUi = computed(() => {
   const hints = new Map<string, BranchHint>();
   const selectedBadges = new Set<string>();
@@ -813,8 +810,7 @@ const branchUi = computed(() => {
     const topIsBranch = top?.kind === "branch";
 
     if (selected.has(commit.sha)) {
-      // A selected commit that already shows a branch badge keeps it; the
-      // selection only highlights that badge. Never duplicate the label.
+
       if (topIsBranch) {
         selectedBadges.add(commit.sha);
         continue;
@@ -1564,7 +1560,6 @@ function moveGraphSelectionByBranch(idx: number, direction: "up" | "down"): numb
   if (!node) return null;
 
   if (direction === "down") {
-    // Follow the visual branch downward (to older commits/parents) on the same lane.
     const edges = graph.value.edges
       .filter((edge) => edge.fromIndex === idx && edge.toLane === node.lane)
       .sort((a, b) => {
@@ -1575,7 +1570,6 @@ function moveGraphSelectionByBranch(idx: number, direction: "up" | "down"): numb
     return edges[0]?.toIndex ?? null;
   }
 
-  // Follow the visual branch upward (to newer commits/children) on the same lane.
   const edges = graph.value.edges
     .filter((edge) => edge.toIndex === idx && edge.toLane === node.lane)
     .sort((a, b) => {

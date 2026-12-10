@@ -217,7 +217,6 @@ pub fn extract_file_diff(diff: &Diff, target_path: &str) -> Result<FileDiff, Str
             }
         }
 
-        // libgit2 determines binary flags lazily when the selected patch is read.
         let is_binary = delta.flags().contains(git2::DiffFlags::BINARY)
             || delta.new_file().is_binary()
             || delta.old_file().is_binary();

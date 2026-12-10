@@ -261,7 +261,6 @@ fn run(command: &str, directory: &Path, timeout: Duration) -> Result<(), CheckEr
     } else {
         format!("Build verification failed ({status}).\n{tail}")
     };
-    // A shell that cannot start the requested command cannot validate a regroup.
     match status.code() {
         None | Some(126 | 127 | 9009) => Err(CheckError::Unavailable(message)),
         _ => Err(CheckError::Rejected(message)),

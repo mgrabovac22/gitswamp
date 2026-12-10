@@ -77,7 +77,6 @@ function parseConflicts(content: string): ConflictHunk[] {
     if (lines[i].startsWith('<<<<<<<')) {
       const markerStartIdx = i;
       const startLine = markerStartIdx;
-      // Displayed line numbers are 1-based for users.
       const oursStartLine = markerStartIdx + 2;
       const oursLines: string[] = [];
       const baseLines: string[] = [];

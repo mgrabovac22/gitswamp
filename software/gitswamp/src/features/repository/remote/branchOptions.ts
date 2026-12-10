@@ -35,7 +35,6 @@ export function recommendedBase(source: string, branches: readonly string[], def
     branch = ["main", "master", "develop", "dev"].find(available) ?? "";
     if (branch) reason = "Common base";
   }
-  // An integration branch selected as the source does not imply a reverse merge.
   return branch && source !== branch ? { branch, reason } : null;
 }
 

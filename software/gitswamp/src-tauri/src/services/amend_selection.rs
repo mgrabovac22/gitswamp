@@ -172,7 +172,6 @@ impl Prepared {
         if chosen.is_empty() || !chosen.is_subset(&paths) {
             return Err("Select files listed in the last commit.".into());
         }
-        // Refuse a partial directory/file replacement instead of silently removing neighbouring changes.
         for path in changes
             .iter()
             .flat_map(|choice| [Some(choice.path.as_str()), choice.old_path.as_deref()])

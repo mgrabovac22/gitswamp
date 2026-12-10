@@ -29,13 +29,7 @@ use crate::constants::CREATE_NO_WINDOW;
 
 pub struct IntegrationService;
 
-/// How long the list of repositories the viewer can access stays cached. Batch
-/// clone and the clone dialog search repeatedly while the user types; caching
-/// the (paginated) `/user/repos` listing keeps every search after the first one
-/// down to the single public search request.
 const GITHUB_ACCESS_CACHE_TTL: Duration = Duration::from_secs(180);
-/// GitHub returns at most 100 repositories per page. Ten pages covers large
-/// organisations without letting a huge account stall the search.
 const GITHUB_ACCESS_MAX_PAGES: usize = 10;
 const GITHUB_PAGE_SIZE: usize = 100;
 
@@ -51,7 +45,6 @@ fn github_access_cache() -> &'static Mutex<HashMap<u64, GithubAccessCacheEntry>>
 }
 
 fn github_access_cache_key(base_url: &str, token: &str) -> u64 {
-    // Hash instead of storing the token itself as a map key.
     let mut hasher = DefaultHasher::new();
     base_url.hash(&mut hasher);
     token.hash(&mut hasher);
@@ -78,10 +71,6 @@ impl IntegrationService {
         })
     }
 
-    /// Derives the viewer's effective permission from the GitHub API payload.
-    /// `/user/repos` returns a `permissions` object and/or `role_name`, while
-    /// search results may only include `permissions`. The value lets the UI
-    /// rank repositories the user owns, administers, or contributes to first.
     fn github_viewer_permission(item: &serde_json::Value) -> String {
         let permissions = &item["permissions"];
         if permissions["admin"].as_bool().unwrap_or(false) {
@@ -121,8 +110,6 @@ impl IntegrationService {
         }
     }
 
-    /// Splits a free-text search into lowercase terms. Separators match the
-    /// frontend (`acme frontend`, `acme/frontend`, `acme, frontend`).
     fn github_query_terms(query: &str) -> Vec<String> {
         query
             .to_lowercase()
@@ -152,8 +139,7 @@ impl IntegrationService {
             .unwrap_or_default()
             .to_lowercase();
 
-        // Every term must match somewhere, so "acme frontend" finds
-        // acme/frontend-app but not every repository that mentions "acme".
+
         terms.iter().all(|term| {
             full_name.contains(term.as_str())
                 || description.contains(term.as_str())
@@ -161,9 +147,6 @@ impl IntegrationService {
         })
     }
 
-    /// Relevance of a repository for the typed terms: 0 = owner is exactly a
-    /// term (the organisation itself), 1 = repository name matches a term,
-    /// 2 = anything else that matched.
     fn github_query_relevance(repo: &GithubRepo, terms: &[String]) -> u8 {
         if terms.is_empty() {
             return 0;
@@ -201,10 +184,6 @@ impl IntegrationService {
         });
     }
 
-    /// Public search queries for the typed text. A single word is usually an
-    /// organisation or user name, so its repositories (`user:<name>`) are
-    /// requested alongside the name search; that is what makes organisation
-    /// searches return the organisation's repositories instead of random hits.
     fn github_public_search_queries(query: &str) -> Vec<String> {
         let trimmed = query.trim();
         if trimmed.is_empty() {
@@ -219,7 +198,6 @@ impl IntegrationService {
         {
             queries.push(format!("user:{}", terms[0]));
         } else if let Some(owner) = terms.first() {
-            // "acme api" -> repositories of acme that match "api".
             if owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
                 queries.push(format!("user:{} {}", owner, terms[1..].join(" ")));
             }
@@ -440,8 +418,6 @@ impl IntegrationService {
         Ok((body, has_next))
     }
 
-    /// Every repository the viewer owns, collaborates on or reaches through an
-    /// organisation membership, paginated and briefly cached.
     fn github_accessible_repos(
         base_url: &str,
         token: &str,
@@ -522,7 +498,6 @@ impl IntegrationService {
                             base_url,
                             urlencoded(search)
                         );
-                        // A missing user/org (HTTP 422) must not hide the other results.
                         Self::github_get_json(&url, token)
                             .map(|(body, _)| body["items"].as_array().cloned().unwrap_or_default())
                             .unwrap_or_default()
@@ -544,7 +519,6 @@ impl IntegrationService {
         force_refresh: bool,
     ) -> Result<Vec<GithubRepo>, String> {
         let wants_public = include_public && !query.trim().is_empty();
-        // Accessible repositories and the public search run in parallel.
         let (accessible, public_items) = std::thread::scope(|scope| {
             let public = wants_public.then(|| scope.spawn(|| Self::github_public_search(base_url, token, query)));
             let accessible = Self::github_accessible_repos(base_url, token, force_refresh);
@@ -1740,7 +1714,6 @@ impl IntegrationService {
         let root = fs::canonicalize(worktree).map_err(|error| error.to_string())?;
         for (depth, relative) in file.ancestors().enumerate() {
             let candidate = worktree.join(relative);
-            // The native reveal follows links; show the folder containing a file link instead.
             if depth == 0 && fs::symlink_metadata(&candidate).is_ok_and(|entry| entry.is_symlink()) {
                 continue;
             }

@@ -423,7 +423,6 @@ export function createRefreshActions(state: GitState) {
     const requestId = ++searchRequestId;
     const isCurrent = () => requestId === searchRequestId && repoPath === state.repoPath.value;
     state.searchQuery.value = query;
-    // Keep only one history scan active; queued searches that were replaced never start.
     if (pendingSearch) await pendingSearch.catch(() => {});
     if (!isCurrent()) return;
     const request = callTauri<CommitInfo[]>("search_commits", {

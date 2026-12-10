@@ -1324,15 +1324,12 @@ onMounted(() => {
   organisationRememberDestination.value = readDefaultOffFlag(OPTIONS_ORGANISATION_REMEMBER_DESTINATION_KEY);
   confirmExternalRepositoryLinks.value = readDefaultOffFlag(OPTIONS_CONFIRM_EXTERNAL_REPOSITORY_LINKS_KEY);
   if (organisationRememberDestination.value) {
-    // Ignore folders remembered on another OS (older builds stored C:\Repozitoriji everywhere).
     const savedOrganisationDestination = sanitizeStoredDirectory(localStorage.getItem(OPTIONS_ORGANISATION_DESTINATION_KEY));
     if (savedOrganisationDestination) {
       organisationDestination.value = savedOrganisationDestination;
     }
   }
   if (!organisationDestination.value.trim()) {
-    // Cross-platform default instead of a hardcoded Windows-only path. Resolve
-    // asynchronously so the rest of the hydration (and its watchers) stays sync.
     void defaultRepositoryDirectory().then((directory) => {
       if (directory && !organisationDestination.value.trim()) {
         organisationDestination.value = directory;

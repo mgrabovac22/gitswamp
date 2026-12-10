@@ -772,6 +772,22 @@ fn binary_commands_reject_invalid_sides_and_expose_exact_blob_sizes() {
 }
 
 #[test]
+fn document_diff_command_compares_readable_text_and_rejects_other_files() {
+    let repo = Repo::seeded();
+    repo.put("brief.rtf", "{\\rtf1 Intro\\par Old ending\\par}");
+    repo.commit("Add brief");
+    repo.put("brief.rtf", "{\\rtf1 Intro\\par New ending\\par}");
+
+    let compared = block_on(diff::get_document_diff(repo.path(), "brief.rtf".into(), None, None, false)).unwrap();
+    assert_eq!(compared.format, "RTF");
+    assert_eq!((compared.rows.len(), compared.modified), (2, 1));
+    assert_eq!(compared.rows[0].text.as_deref(), Some("Intro"));
+
+    let error = block_on(diff::get_document_diff(repo.path(), "note.txt".into(), None, None, false)).unwrap_err();
+    assert!(error.contains("not a supported document type"));
+}
+
+#[test]
 fn fetch_named_remote_and_pull_dirty_worktree_preserve_user_changes() {
     let remote = Repo::seeded();
     let local = Repo::unborn();

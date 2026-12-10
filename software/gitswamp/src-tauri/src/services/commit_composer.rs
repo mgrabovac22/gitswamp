@@ -138,7 +138,6 @@ pub fn plan(path: &str, include_secrets: bool) -> Result<Composition, String> {
             by_change[*change] = unit.id;
         }
     }
-    // The suggested groups may be edited, but Git tree replacements cannot be split.
     for group in &mut groups {
         let mut seen = HashSet::new();
         group.units = group
@@ -341,7 +340,6 @@ pub fn find_buildable_groups(
             Err(error) => return Err(error.message()),
         }
         if include_secrets {
-            // A chunk that was selected in a failed prefix may still be present in this tree.
             for file in pending.iter().flat_map(|unit| &units[*unit].changes) {
                 let file = &snapshot.changes[*file];
                 if file.chunk.is_some() {
@@ -452,7 +450,6 @@ pub fn apply_with_verification(
                 .check(&snapshot.repo, &tree, i + 1)
                 .map_err(|error| format!("{} No commits were published.", error.message()))?;
         }
-        // The working copy can change while an external build is running.
         if Snapshot::build(&Git::open(path)?, false)?.fingerprint(include_secrets) != expected {
             return Err(STALE.into());
         }

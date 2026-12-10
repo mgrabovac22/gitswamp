@@ -50,7 +50,6 @@ fn stage_paths(path: &str, target: &Path, objects: &Path, paths: &[String]) -> R
             .and_then(|_| list.write_all(&[0]))
             .map_err(|e| e.to_string())?;
     }
-    // Check using the same Git configuration as add; preview must not run custom clean filters.
     let mut check = Git::git_command(path, &["check-attr", "-z", "--stdin", "filter"], &[]);
     check.stdin(fs::File::open(list.path()).map_err(|e| e.to_string())?);
     let output = check.output().map_err(|e| e.to_string())?;

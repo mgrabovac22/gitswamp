@@ -154,7 +154,6 @@ pub fn apply(
         .as_bytes(),
     );
 
-    // The patch retains only nearby index-side context, not the rest of the changed hunk.
     let mut old_left = old_count;
     let mut new_left = new_count;
     for (prefix, line) in before

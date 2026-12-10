@@ -1,4 +1,3 @@
-//! Local, metadata-only secret review. No content, matches, or library errors leave this module.
 use std::collections::HashSet;
 use std::fs::{self, File, Metadata, OpenOptions};
 use std::io::{Read, Write};
@@ -26,7 +25,6 @@ pub struct SecretFinding {
     pub path: String,
     pub line: usize,
     pub kind: String,
-    /// Present in HEAD, not merely present in the index.
     pub tracked: bool,
 }
 
@@ -126,7 +124,6 @@ impl Budget {
         }
     }
 
-    // The deadline is cooperative between bounded filesystem/libgit2 operations.
     fn check(&self) -> Result<(), &'static str> {
         if self.start.elapsed() >= self.limits.duration {
             Err("Scan time limit reached; remaining files were not scanned.")
@@ -187,7 +184,7 @@ fn is_link(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        meta.file_attributes() & 0x400 != 0 // Includes junctions and other reparse points.
+        meta.file_attributes() & 0x400 != 0 
     }
     #[cfg(not(windows))]
     {
@@ -459,7 +456,7 @@ impl SecretService {
             let changed = head_entry != Some((entry.id, entry.mode));
             if entry.mode == 0o160000 {
                 continue;
-            } // Submodules have no file content in this index.
+            }
             if staged {
                 if !changed {
                     continue;
@@ -570,7 +567,6 @@ fn scan_worktree(
         }
     };
     if meta.len() > budget.limits.file_bytes as u64 {
-        // Do not ask libgit2 to hash a huge worktree file just to determine status.
         let unchanged_stat = entry.is_some_and(|e| {
             meta.len() == e.file_size as u64
                 && meta
@@ -877,7 +873,7 @@ fn finding(scan: &mut SecretScan, path: &str, line: usize, kind: &str, tracked: 
 fn detect(bytes: &[u8], path: &str, tracked: bool, scan: &mut SecretScan, budget: &Budget) {
     let Some(text) = decode_text(bytes) else {
         return;
-    }; // Non-text content is not scanned.
+    };
     let rules = rules();
     for (kind, regex) in &rules.tokens {
         let mut offset = 0;
@@ -906,7 +902,6 @@ fn detect(bytes: &[u8], path: &str, tracked: bool, scan: &mut SecretScan, budget
         let value = (2..=5)
             .find_map(|i| captures.get(i))
             .expect("assignment value");
-        // Unquoted calls, indexing and member access are expressions, not embedded values.
         if captures.get(5).is_some()
             && (value.as_str().contains('(')
                 || value.as_str().contains('[')
@@ -922,7 +917,6 @@ fn detect(bytes: &[u8], path: &str, tracked: bool, scan: &mut SecretScan, budget
             .count();
         offset = value.start();
         if matches!(value.as_str(), "|" | "|-" | "|+" | ">" | ">-" | ">+") {
-            // YAML block scalars contain their value on the following indented lines.
             let key = captures.get(1).expect("assignment key");
             let line_start = text[..key.start()].rfind('\n').map_or(0, |i| i + 1);
             let indentation = text[line_start..]
@@ -964,7 +958,6 @@ fn continue_detection(scan: &mut SecretScan, budget: &Budget) -> bool {
     }
 }
 
-/// Call synchronously immediately before the real commit in the same blocking closure.
 pub fn validate_commit(path: &str, enabled: bool, approval: Option<&str>) -> Result<(), String> {
     let scan = SecretService::review_staged(path, approval.is_none() && enabled)?;
     if !scan.large_files.is_empty() {
@@ -1042,7 +1035,6 @@ fn ignore_contents(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
-/// Explicit UI action only: unstage newly added findings, retain worktree files, never stage .gitignore.
 pub fn ignore_untracked(path: &str, paths: &[String], snapshot: &str) -> Result<(), String> {
     if paths.is_empty() || paths.len() > Limits::default().files {
         return Err(IGNORE_FAILED.into());
@@ -1104,14 +1096,12 @@ pub fn ignore_untracked(path: &str, paths: &[String], snapshot: &str) -> Result<
         return Err(IGNORE_FAILED.into());
     }
 
-    // Own Git's conventional lock before rereading the index. Never rewrite a concurrently staged index.
     let index_lock_path = state.index_path.with_file_name("index.lock");
     let index_bytes = read_bounded(&state.index_path, MAX_METADATA_BYTES as usize)?;
     let mut index_lock = OwnedLock::create(index_lock_path, &index_bytes)?;
     if State::read(&repo)?.snapshot != snapshot {
         return Err(CHANGED.into());
     }
-    // Also compare raw bytes: a concurrent stat-only index refresh must not be overwritten.
     if read_bounded(&state.index_path, MAX_METADATA_BYTES as usize)? != index_bytes {
         return Err(CHANGED.into());
     }
@@ -1136,8 +1126,7 @@ pub fn ignore_untracked(path: &str, paths: &[String], snapshot: &str) -> Result<
     if State::read(&repo)?.snapshot != snapshot {
         return Err(CHANGED.into());
     }
-    // Install ignore rules first. A subsequent failure leaves the secret staged (fail closed).
-    // Do not roll back either file over a possible concurrent edit; report partial failure instead.
+
     ignore_lock.install(&ignore_path)?;
     index_lock.install(&state.index_path)?;
     Ok(())
@@ -1340,7 +1329,6 @@ mod tests {
         assert!(scan.skipped.is_empty());
         assert!(validate_commit(f.path(), false, None).is_err());
         assert!(validate_commit(f.path(), false, Some(&scan.snapshot)).is_err());
-        // An LFS pointer stages a small text blob even when the local file is huge.
         let pointer = format!(
             "version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n",
             "0".repeat(64),

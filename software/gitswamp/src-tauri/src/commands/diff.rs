@@ -1,4 +1,4 @@
-use crate::models::{BinaryDiffInfo, DiffLine, FileBlameLine, FileDiff, StagedDiffSummary};
+use crate::models::{BinaryDiffInfo, DiffLine, DocumentDiff, FileBlameLine, FileDiff, StagedDiffSummary};
 use crate::services::git_service::GitService;
 use crate::services::line_staging;
 use crate::services::worktree_service::validate_checkout;
@@ -95,6 +95,27 @@ pub async fn get_file_bytes(
     .map_err(|e| e.to_string())??;
 
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
+pub async fn get_document_diff(
+    path: String,
+    file_path: String,
+    old_path: Option<String>,
+    sha: Option<String>,
+    staged: bool,
+) -> Result<DocumentDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        GitService::get_document_diff(
+            &path,
+            &file_path,
+            old_path.as_deref(),
+            sha.as_deref(),
+            staged,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

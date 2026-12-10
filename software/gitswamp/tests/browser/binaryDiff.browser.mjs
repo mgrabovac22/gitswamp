@@ -123,7 +123,6 @@ try {
   await page.evaluate(() => setFile('vector.svg'));
   await page.getByTitle('Visual image comparison', {exact:true}).click();
   await waitImages();
-  // Repeated open/close must keep native blob ownership bounded, not cache previews.
   for (let i=0;i<30;i++) {
     await page.evaluate(() => setFile('picture.png'));
     await waitImages();

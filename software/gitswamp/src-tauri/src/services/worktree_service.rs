@@ -159,7 +159,6 @@ pub fn open(path: &str, branch_ref: &str) -> Result<WorkspaceLocation, String> {
         });
     }
 
-    // Keep linked checkouts outside the original working directory and never overwrite a folder.
     let parent = main
         .path
         .parent()
@@ -257,7 +256,6 @@ pub fn remove(path: &str, worktree_path: &str, branch: &str) -> Result<(), Strin
     {
         return Err("This worktree has staged, unstaged, untracked or ignored files, or an active Git operation. Keep the worktree and save or move its files before removing it.".to_owned());
     }
-    // Git owns the registry and performs a final check. Never force removal.
     GitRepository::git_cli(path, &["worktree", "remove", "--", &location]).map(|_| ())
 }
 

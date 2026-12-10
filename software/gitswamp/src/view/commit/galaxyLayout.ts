@@ -46,8 +46,6 @@ export function spiralPoint(progress: number, lane: number, height = 0): GalaxyP
   return [Math.cos(angle) * radius, height, Math.sin(angle) * radius];
 }
 
-// Iterative parent-first traversal tolerates clock skew, shallow history and even
-// malformed cycles, without recursive stacks or one ancestry copy per branch.
 export function orderGalaxyCommits(input: CommitInfo[]): CommitInfo[] {
   const unique = new Map(input.slice(0, MAX_GALAXY_COMMITS).map(commit => [commit.sha, commit]));
   const commits = [...unique.values()].sort((a, b) => a.timestamp - b.timestamp || a.sha.localeCompare(b.sha));

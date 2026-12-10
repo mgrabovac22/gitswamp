@@ -67,7 +67,6 @@ pub fn summarize(
     }
 
     let (incoming, has_more) = if merge {
-        // Exclude the target's old history and the merge commit itself. One extra SHA indicates truncation.
         let parents = format!("{}^@", result.id());
         let exclude = format!("^{}", before.id());
         let limit = format!("--max-count={}", MAX_INCOMING + 1);

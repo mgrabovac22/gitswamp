@@ -584,7 +584,6 @@ fn heading(line: &str) -> Option<&str> {
     if !line.starts_with('#') || title == line || title.len() > 70 {
         return None;
     }
-    // Keep plain headings only; never copy URLs, code snippets or Markdown targets.
     (!title.is_empty()
         && title
             .chars()

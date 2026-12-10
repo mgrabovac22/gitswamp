@@ -5,9 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::constants::{CONFLICT_END, CONFLICT_MID, CONFLICT_START};
 use crate::models::{
-    BinaryDiffInfo, BinarySideInfo, DiffHunk, DiffLine, FileBlameLine, FileDiff,
+    BinaryDiffInfo, BinarySideInfo, DiffHunk, DiffLine, DocumentDiff, DocumentSideInfo, FileBlameLine,
+    FileDiff,
 };
 use crate::repositories::git_repository::GitRepository;
+use crate::services::document_diff::compare_document_text;
+use crate::services::document_text::{extract_text as extract_document_text, DocumentKind, MAX_DOCUMENT_BYTES};
 use crate::services::helpers::extract_file_diff;
 
 const UNCOMMITTED_SHA: &str = "0000000000000000000000000000000000000000";
@@ -414,8 +417,74 @@ impl DiffService {
             file_path
         };
 
-        Self::repo_side_bytes(&repo, repo_root, target, sha, staged, side)?
+        Self::repo_side_bytes(&repo, repo_root, target, sha, staged, side, MAX_BINARY_PREVIEW_BYTES)?
             .ok_or_else(|| format!("File '{}' does not exist on the {} side", target, side))
+    }
+
+    pub fn get_document_diff(
+        path: &str,
+        file_path: &str,
+        old_path: Option<&str>,
+        sha: Option<&str>,
+        staged: bool,
+    ) -> Result<DocumentDiff, String> {
+        let kind = DocumentKind::from_path(file_path)
+            .ok_or_else(|| format!("'{}' is not a supported document type", file_path))?;
+        let repo = GitRepository::open(path)?;
+        let repo_root = Path::new(path);
+        let old_target = old_path.unwrap_or(file_path);
+
+        let (old, old_text) = Self::document_side(&repo, repo_root, old_target, sha, staged, "old", kind)?;
+        let (new, new_text) = Self::document_side(&repo, repo_root, file_path, sha, staged, "new", kind)?;
+        let compared = compare_document_text(&old_text, &new_text)?;
+
+        Ok(DocumentDiff {
+            format: kind.label().to_string(),
+            old,
+            new,
+            rows: compared.rows,
+            added: compared.added,
+            removed: compared.removed,
+            modified: compared.modified,
+            rows_truncated: compared.truncated,
+        })
+    }
+
+    fn document_side(
+        repo: &git2::Repository,
+        repo_root: &Path,
+        file_path: &str,
+        sha: Option<&str>,
+        staged: bool,
+        side: &str,
+        kind: DocumentKind,
+    ) -> Result<(DocumentSideInfo, String), String> {
+        let Some((size, _)) = Self::repo_side_info(repo, repo_root, file_path, sha, staged, side)? else {
+            return Ok((DocumentSideInfo::default(), String::new()));
+        };
+        let mut info = DocumentSideInfo { exists: true, size, ..DocumentSideInfo::default() };
+        if size > MAX_DOCUMENT_BYTES {
+            info.error = Some(format!(
+                "This version is larger than {} MB, so its text is not shown.",
+                MAX_DOCUMENT_BYTES / (1024 * 1024)
+            ));
+            return Ok((info, String::new()));
+        }
+        let extracted = Self::repo_side_bytes(repo, repo_root, file_path, sha, staged, side, MAX_DOCUMENT_BYTES)
+            .and_then(|bytes| bytes.ok_or_else(|| "This version could not be read.".to_string()))
+            .and_then(|bytes| extract_document_text(kind, &bytes));
+        match extracted {
+            Ok(extracted) => {
+                info.pages = extracted.pages;
+                info.truncated = extracted.truncated;
+                info.lines = extracted.text.lines().count() as u32;
+                Ok((info, extracted.text))
+            }
+            Err(error) => {
+                info.error = Some(error);
+                Ok((info, String::new()))
+            }
+        }
     }
 
     fn repo_side_info(
@@ -490,6 +559,7 @@ impl DiffService {
         sha: Option<&str>,
         staged: bool,
         side: &str,
+        limit: u64,
     ) -> Result<Option<Vec<u8>>, String> {
         if let Some(commit_sha) = sha {
             let oid = git2::Oid::from_str(commit_sha).map_err(|e| e.message().to_string())?;
@@ -498,7 +568,7 @@ impl DiffService {
             if side == "old" {
                 let tree = commit.parent(0).ok().and_then(|parent| parent.tree().ok());
                 return match tree.and_then(|tree| Self::tree_blob_oid(&tree, file_path)) {
-                    Some(blob_oid) => Self::read_blob_limited(repo, blob_oid).map(Some),
+                    Some(blob_oid) => Self::read_blob_limited(repo, blob_oid, limit).map(Some),
                     None => Ok(None),
                 };
             }
@@ -508,7 +578,7 @@ impl DiffService {
                 .ok()
                 .and_then(|tree| Self::tree_blob_oid(&tree, file_path));
             if let Some(blob_oid) = tree_oid {
-                return Self::read_blob_limited(repo, blob_oid).map(Some);
+                return Self::read_blob_limited(repo, blob_oid, limit).map(Some);
             }
 
             let untracked_oid = commit
@@ -517,20 +587,20 @@ impl DiffService {
                 .and_then(|parent| parent.tree().ok())
                 .and_then(|tree| Self::tree_blob_oid(&tree, file_path));
             return match untracked_oid {
-                Some(blob_oid) => Self::read_blob_limited(repo, blob_oid).map(Some),
+                Some(blob_oid) => Self::read_blob_limited(repo, blob_oid, limit).map(Some),
                 None => Ok(None),
             };
         }
 
         if side == "new" {
             if staged {
-                return Self::index_blob_bytes(repo, file_path);
+                return Self::index_blob_bytes(repo, file_path, limit);
             }
             let full_path = repo_root.join(file_path);
             if !full_path.is_file() {
                 return Ok(None);
             }
-            return Self::read_working_file_limited(&full_path).map(Some);
+            return Self::read_working_file_limited(&full_path, limit).map(Some);
         }
 
         if staged {
@@ -540,12 +610,12 @@ impl DiffService {
                 .ok()
                 .and_then(|tree| Self::tree_blob_oid(&tree, file_path));
             return match tree_oid {
-                Some(blob_oid) => Self::read_blob_limited(repo, blob_oid).map(Some),
+                Some(blob_oid) => Self::read_blob_limited(repo, blob_oid, limit).map(Some),
                 None => Ok(None),
             };
         }
 
-        Self::index_blob_bytes(repo, file_path)
+        Self::index_blob_bytes(repo, file_path, limit)
     }
 
     fn tree_blob_oid(tree: &git2::Tree<'_>, file_path: &str) -> Option<git2::Oid> {
@@ -585,10 +655,11 @@ impl DiffService {
     fn index_blob_bytes(
         repo: &git2::Repository,
         file_path: &str,
+        limit: u64,
     ) -> Result<Option<Vec<u8>>, String> {
         let index = repo.index().map_err(|e| e.message().to_string())?;
         match index.get_path(Path::new(file_path), 0) {
-            Some(entry) => Self::read_blob_limited(repo, entry.id).map(Some),
+            Some(entry) => Self::read_blob_limited(repo, entry.id, limit).map(Some),
             None => Ok(None),
         }
     }
@@ -596,35 +667,35 @@ impl DiffService {
     fn read_blob_limited(
         repo: &git2::Repository,
         oid: git2::Oid,
+        limit: u64,
     ) -> Result<Vec<u8>, String> {
         let (size, _) = Self::blob_info(repo, oid)?;
-        if size > MAX_BINARY_PREVIEW_BYTES {
-            return Err(Self::preview_too_large_message(size));
+        if size > limit {
+            return Err(Self::preview_too_large_message(size, limit));
         }
         let blob = repo.find_blob(oid).map_err(|e| e.message().to_string())?;
         Ok(blob.content().to_vec())
     }
 
-    fn read_working_file_limited(full_path: &Path) -> Result<Vec<u8>, String> {
+    fn read_working_file_limited(full_path: &Path, limit: u64) -> Result<Vec<u8>, String> {
         let metadata = std::fs::metadata(full_path).map_err(|e| e.to_string())?;
-        if metadata.len() > MAX_BINARY_PREVIEW_BYTES {
-            return Err(Self::preview_too_large_message(metadata.len()));
+        if metadata.len() > limit {
+            return Err(Self::preview_too_large_message(metadata.len(), limit));
         }
-        // Recheck the actual read too: the file may grow after metadata was read.
         let file = std::fs::File::open(full_path).map_err(|e| e.to_string())?;
         let mut bytes = Vec::new();
-        file.take(MAX_BINARY_PREVIEW_BYTES + 1).read_to_end(&mut bytes)
+        file.take(limit + 1).read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() as u64 > MAX_BINARY_PREVIEW_BYTES {
-            return Err(Self::preview_too_large_message(bytes.len() as u64));
+        if bytes.len() as u64 > limit {
+            return Err(Self::preview_too_large_message(bytes.len() as u64, limit));
         }
         Ok(bytes)
     }
 
-    fn preview_too_large_message(size: u64) -> String {
+    fn preview_too_large_message(size: u64, limit: u64) -> String {
         format!(
             "File is too large to preview ({} bytes, limit {} bytes)",
-            size, MAX_BINARY_PREVIEW_BYTES
+            size, limit
         )
     }
 

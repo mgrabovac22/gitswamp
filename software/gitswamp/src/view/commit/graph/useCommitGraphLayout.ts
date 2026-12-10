@@ -175,9 +175,6 @@ function buildGraphModel(commits: CommitInfo[], hasMore: boolean) {
   }
 
   const edges: GraphEdge[] = [];
-  // A parent that belongs to a later page is not in shaIdx yet. Keep a
-  // dangling continuation for every pending parent/child pair so no branch
-  // floats when several children share an unloaded ancestor.
   const pending = new Map<string, GraphEdge>();
   commits.forEach((commit, idx) => {
     const fromNode = nodes[idx];
@@ -265,9 +262,6 @@ export function useCommitGraphLayout(
 ) {
   const graph = computed(() => buildGraphModel(props.commits, props.hasMore === true));
 
-  // Resolve each lane's branch once per graph change instead of sorting refs
-  // on every row render. The map is bounded by the lane count, so memory stays
-  // small even for very long histories.
   const laneBranches = computed(() => {
     const branches = new Map<number, DisplayRef>();
     for (const [lane, refs] of graph.value.laneBranchRefs) {
@@ -357,9 +351,6 @@ export function useCommitGraphLayout(
     return Math.max((totalLanes + 1) * laneWidth.value + 8, 40);
   });
 
-  // The viewport starts at the original cap and may grow up to twice that cap,
-  // but never past the graph's natural width. Narrow graphs keep their current
-  // width so resizing cannot add blank space where none existed before.
   const graphViewportMinWidth = computed(() => Math.min(GRAPH_VIEWPORT_MAX_WIDTH, graphWidth.value));
   const graphViewportMaxWidth = computed(() => Math.min(graphWidth.value, GRAPH_VIEWPORT_EXPANDED_MAX_WIDTH));
   const graphViewportWidth = computed(() => {
@@ -417,8 +408,7 @@ export function useCommitGraphLayout(
   const visibleContinuations = computed(() => {
     const { first, last } = visibleRange.value;
     return graph.value.continuations.filter(e => {
-      // toIndex is a virtual row at the end of the loaded commits, so the tail
-      // stays visible even when its source node scrolls above the window.
+
       const minIdx = Math.min(e.fromIndex, e.toIndex);
       const maxIdx = Math.max(e.fromIndex, e.toIndex);
       return maxIdx >= first - 2 && minIdx <= last + 2;
@@ -688,7 +678,6 @@ export function useCommitGraphLayout(
     const fromCommit = props.commits[e.fromIndex];
     const toCommit = props.commits[e.toIndex];
     const sy = y1 + nodeConnectionGap(fromCommit);
-    // Continuations have no loaded target commit, so their end is supplied.
     const ey = endY ?? y2 - nodeConnectionGap(toCommit);
     const excludedIndexes = new Set<number>([e.fromIndex, e.toIndex]);
 
@@ -769,7 +758,6 @@ export function useCommitGraphLayout(
   function continuationPath(e: GraphEdge): string {
     const sy = ry(e.fromIndex) + nodeConnectionGap(props.commits[e.fromIndex]);
     const viewportBottom = svgViewport.value.top + svgViewport.value.height;
-    // Stop just inside the painted SVG window so the round cap is not clipped.
     const endY = Math.max(sy + 2, Math.min(totalH.value, viewportBottom) - 2);
     return ep(e, endY);
   }

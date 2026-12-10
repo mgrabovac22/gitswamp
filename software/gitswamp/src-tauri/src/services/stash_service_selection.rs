@@ -82,7 +82,6 @@ impl<'a> PathSelection<'a> {
         node.whole = true;
     }
 
-    // Only touched subtrees are rebuilt; file contents never pass through the UI or a patch buffer.
     fn overlay(
         &self,
         repo: &Repository,

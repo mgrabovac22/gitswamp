@@ -49,7 +49,6 @@ function shape(limb: Limb, pose: Pose): Shape {
   const axis = unit(minus(pose.end, start));
   const length = Math.min(Math.hypot(pose.end.x - start.x, pose.end.y - start.y), joint.upper + joint.lower - .05);
   const end = plus(start, scale(axis, length));
-  // The elbow or knee is the intersection of the two fixed-length bone circles.
   const pivot = (joint.upper ** 2 - joint.lower ** 2 + length ** 2) / (2 * length);
   const height = Math.sqrt(Math.max(0, joint.upper ** 2 - pivot ** 2));
   const middle = plus(plus(start, scale(axis, pivot)), scale(normal(axis), height * joint.bend));
@@ -57,7 +56,6 @@ function shape(limb: Limb, pose: Pose): Shape {
   const endSide = normal(unit(minus(end, middle)));
   const midSide = unit(plus(startSide, endSide));
   const [a, b, c] = joint.widths;
-  // Keep the cross-section inside the torso, even when the arm rises for a wave.
   const rootSide = normal(unit(minus(joint.rest, anchor)));
   const s0 = plus(start, scale(rootSide, a));
   const s1 = minus(start, scale(rootSide, a));
@@ -65,7 +63,6 @@ function shape(limb: Limb, pose: Pose): Shape {
   const m1 = minus(middle, scale(midSide, b));
   const e0 = plus(end, scale(endSide, c));
   const e1 = minus(end, scale(endSide, c));
-  // Do not stroke a cap across the shoulder or hip, where it blends into the body.
   const lead = `M${at(s0)} Q${at(mix(s0, m0, .3))} ${at(mix(s0, m0, .7))} Q${at(m0)} ${at(mix(m0, e0, .38))} Q${at(mix(m0, e0, .72))} ${at(e0)}`;
   const follow = `Q${at(mix(e1, m1, .34))} ${at(mix(e1, m1, .68))} Q${at(m1)} ${at(mix(m1, s1, .38))} Q${at(mix(m1, s1, .73))} ${at(s1)}`;
   const fold = mix(middle, m1, .5);
@@ -160,7 +157,6 @@ function transition(limb: Limb, name: string, start: number, duration: number, f
 const turnFrames = [{ at: 0 }, { at: .23 }, { at: .76 }, { at: 1 }];
 export function limbTracks(limb: Limb, outing: boolean, schedule: readonly ScheduledTrick[], floorStrides = 0): Track[] {
   if (floorStrides) {
-    // Each walking segment ends on the same pose, independent of window width.
     const walk = { ...walkTrack(limb), begin: floorWalkStart, dur: `${floorWalkDuration / floorStrides}s`, repeat: floorStrides };
     return [walk, ...schedule.map(({ id, start, duration }) => transition(limb, id, start, duration, PET_TRICKS[id].frames, 0, 0))];
   }

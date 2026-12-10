@@ -117,7 +117,6 @@ const PROFILES_KEY = "gitswamp-organisation-profiles";
 const SEARCH_DEBOUNCE_MS = 600;
 const MAX_RESULTS = 400;
 
-// `option` ids are anchors for the settings search; focusing a tab activates it.
 const tabs: { id: BatchTab; label: string; hint: string; option: string }[] = [
   { id: "mine", label: "My repositories", hint: "Everything your connected accounts can access, admin and contributor repositories first.", option: "org-mine" },
   { id: "search", label: "Search organisations", hint: "Type an organisation (acme) to list its repositories; add words to narrow (acme api).", option: "org-search" },
@@ -222,10 +221,6 @@ watch(activeTab, tab => {
 watch(settings, value => safeStorageSet(SETTINGS_KEY, JSON.stringify(value)), { deep: true });
 watch(mineProvider, () => void loadMine());
 
-// ---------------------------------------------------------------------------
-// Results: "My repositories" and organisation search
-// ---------------------------------------------------------------------------
-
 function providersFor(choice: ProviderChoice): OrganisationProvider[] {
   if (choice === "all") return availableProviders.value;
   return [choice];
@@ -310,7 +305,6 @@ watch(searchProvider, () => {
   if (query.value.trim()) void runSearch();
 });
 
-// A token added or removed in Integrations while this view is open moves the search to a provider that works.
 watch(availableProviders, connected => {
   const current = searchProvider.value;
   if (current !== "all" && !connected.includes(current) && connected.length) {
@@ -391,10 +385,6 @@ function openRepository(url: string, label: string): void {
   openUrl(url).catch(() => toast.error("Failed to open repository URL."));
 }
 
-// ---------------------------------------------------------------------------
-// Paste links
-// ---------------------------------------------------------------------------
-
 interface LinkRowState {
   row: LinkRow;
   link: ParsedRepositoryLink | null;
@@ -455,7 +445,6 @@ function insertPastedLinks(index: number, text: string): boolean {
   }
   let insertAt = index;
   for (const token of remaining) insertAt = addLinkRow(insertAt, token);
-  // Leave an empty row ready for the next link.
   void focusLinkRow(addLinkRow(linkRows.value.length - 1));
   return true;
 }
@@ -511,10 +500,6 @@ async function pasteFromClipboard(): Promise<void> {
     toast.error("Clipboard access was denied. Paste with Ctrl+V instead.");
   }
 }
-
-// ---------------------------------------------------------------------------
-// Destination and cloning
-// ---------------------------------------------------------------------------
 
 const destinationValid = computed(() => !!props.destination.trim());
 const destinationForeign = computed(() => destinationValid.value && !isDirectoryForPlatform(props.destination));
@@ -667,10 +652,6 @@ function clearQueue(): void {
   if (!cloneRunning.value) queue.value = [];
 }
 
-// ---------------------------------------------------------------------------
-// Saved searches (profiles)
-// ---------------------------------------------------------------------------
-
 function readProfiles(): OrganisationProfile[] {
   try {
     const parsed = JSON.parse(safeStorageGet(PROFILES_KEY) || "[]") as Partial<OrganisationProfile>[];
@@ -746,7 +727,6 @@ function useProfile(profile: OrganisationProfile): void {
   query.value = [profile.organisation, profile.team].filter(Boolean).join(" ");
   localFilter.value = profile.repositoryFilter;
   activeTab.value = "search";
-  // A provider change already searches through its watcher; avoid a second request.
   if (providerChanged) searchProvider.value = profile.provider;
   else void runSearch();
 }

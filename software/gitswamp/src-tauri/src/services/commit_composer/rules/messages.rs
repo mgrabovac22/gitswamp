@@ -563,7 +563,6 @@ pub(super) fn draft(files: &[&Change], unit_ids: Vec<usize>, feature: Option<&st
     }
 }
 
-// Leave room for the grouping rationale, the change tally, and issue trailers.
 const FILE_DETAILS_LIMIT: usize = 7400;
 
 fn append_file_details(description: &mut String, files: &[&Change], primary: Kind) -> usize {

@@ -57,7 +57,6 @@ pub(super) fn identify<'a>(path: &str, kind: Kind, line: &'a str) -> Option<(Top
             "type" | "input" | "interface" | "enum" | "scalar" | "union" | "directive"
             | "schema" | "fragment" => None,
             _ => {
-                // Accept a typed field, not a selection or a value in an operation.
                 let (field, ty) = line.split_once(':')?;
                 let ty = ty.trim_start().trim_start_matches('[');
                 if !ty.starts_with(|c: char| c.is_ascii_uppercase()) {

@@ -3,6 +3,8 @@ pub mod commit_coauthors;
 pub mod commit_composer;
 pub mod conflict_preview;
 pub mod diff_service;
+pub mod document_diff;
+pub mod document_text;
 pub mod git_service;
 pub mod helpers;
 pub mod integration_service;

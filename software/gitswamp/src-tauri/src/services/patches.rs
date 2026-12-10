@@ -162,7 +162,6 @@ pub fn import(
     if !stat.is_file() || stat.len() == 0 || stat.len() > MAX_IMPORT_BYTES {
         return Err("Choose a non-empty patch of at most 256 MiB.".into());
     }
-    // Use the same bytes for both Git's check and its application, without holding them in RAM.
     let mut input = tempfile::NamedTempFile::new().map_err(failure)?;
     let size = io::copy(&mut file.take(MAX_IMPORT_BYTES + 1), &mut input).map_err(failure)?;
     if size > MAX_IMPORT_BYTES {

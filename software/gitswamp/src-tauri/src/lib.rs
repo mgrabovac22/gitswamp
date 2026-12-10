@@ -26,7 +26,7 @@ use commands::credentials::{
 };
 use commands::diff::{
     apply_diff_line,
-    get_binary_diff_info, get_commit_diff, get_file_blame, get_file_bytes, get_file_content,
+    get_binary_diff_info, get_commit_diff, get_document_diff, get_file_blame, get_file_bytes, get_file_content,
     get_staged_diff_summary, get_staged_file_content, get_working_diff, has_conflict_markers,
     revert_hunk, save_file_content, stage_hunk, unstage_hunk,
 };
@@ -241,6 +241,7 @@ pub fn run() {
             get_staged_file_content,
             get_binary_diff_info,
             get_file_bytes,
+            get_document_diff,
             get_staged_diff_summary,
             get_file_blame,
             save_file_content,

@@ -19,7 +19,6 @@ function pick(event: Event) {
   const top = line.top - bounds.top;
   if (top < 0 || top + line.height > port.clientHeight) { clear(); return; }
   const pane = row.closest(".split-diff-scroll");
-  // In split view the old and new cells are different Git lines, even on the same row.
   const right = Math.max(port.offsetWidth - port.clientWidth, bounds.right - (pane?.getBoundingClientRect().right ?? bounds.right));
   target.value = { row, top, right, height: line.height };
 }

@@ -39,3 +39,53 @@ pub struct BinaryDiffInfo {
     pub old: BinarySideInfo,
     pub new: BinarySideInfo,
 }
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocumentTextSegment {
+    pub text: String,
+    pub changed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DocumentRowKind {
+    Same,
+    Added,
+    Removed,
+    Modified,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocumentDiffRow {
+    pub kind: DocumentRowKind,
+    pub old_line: Option<u32>,
+    pub new_line: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_segments: Option<Vec<DocumentTextSegment>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_segments: Option<Vec<DocumentTextSegment>>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct DocumentSideInfo {
+    pub exists: bool,
+    pub size: u64,
+    pub pages: Option<u32>,
+    pub lines: u32,
+    pub truncated: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DocumentDiff {
+    pub format: String,
+    pub old: DocumentSideInfo,
+    pub new: DocumentSideInfo,
+    pub rows: Vec<DocumentDiffRow>,
+    pub added: u32,
+    pub removed: u32,
+    pub modified: u32,
+    pub rows_truncated: bool,
+}

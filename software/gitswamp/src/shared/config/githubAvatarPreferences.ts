@@ -42,7 +42,6 @@ export function githubAvatarUrl(
   const cacheKey = `${normalized}|${size}`;
   const cached = githubAvatarUrlCache.get(cacheKey);
   if (cached) {
-    // Refresh least-recently-used ordering without unbounded growth.
     githubAvatarUrlCache.delete(cacheKey);
     githubAvatarUrlCache.set(cacheKey, cached);
     return cached;

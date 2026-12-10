@@ -9,7 +9,6 @@ function syncVisibility() {
   paused.value = document.hidden;
 }
 
-// Scene parameters are deterministic and computed once; CSS handles all motion.
 const particles = Array.from({ length: scene.particles }, (_, index) => {
   const x = (index * 71 + 19) % 101 / 100;
   const y = (index * 37 + 11) % 101 / 100;

@@ -107,7 +107,6 @@ fn excerpt(bytes: &[u8], [start, end]: [usize; 2]) -> (Vec<PreviewLine>, Vec<Pre
     let mut width = 0;
     let mut incoming = false;
     let mut ancestor = false;
-    // Include adjacent context, but never display marker lines or the diff3 ancestor.
     for (i, bytes) in bytes
         .strip_suffix(b"\n")
         .unwrap_or(bytes)

@@ -1137,10 +1137,8 @@ mod tests {
         let config = fs::read_to_string(repo.path().join("config")).unwrap();
         assert!(!config.contains("old-test-secret"));
         assert!(!config.contains("new-test-secret"));
-        // libgit2 may leave an empty section header, but no remote URL or secret.
         assert!(repo.config().unwrap().get_string(&format!("remote.{}.url", super::TEMP_PUSH_REMOTE_PLATFORM)).is_err());
 
-        // Follow-up fetch must not contact a second, unrelated remote.
         repo.remote("unrelated", workspace.child("missing.git").to_str().unwrap()).unwrap();
         RemoteService::fetch_remote(repo_path.to_str().unwrap(), Some("new-test-secret"), "origin").unwrap();
         assert_eq!(repo.refname_to_id("refs/remotes/origin/main").unwrap(), commit);

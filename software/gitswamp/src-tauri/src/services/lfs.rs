@@ -196,8 +196,7 @@ fn clean_blob(repo: &Repository, path: &str, file: &str) -> Result<git2::Oid, St
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| e.to_string())?;
-    // Without a path, git-lfs reads the whole stream instead of sizing it from the
-    // working-copy file, so the pointer always describes the exact staged blob.
+
     let pointer = Git::git_command(path, &["lfs", "clean"], &[])
         .stdin(source.stdout.take().unwrap())
         .output();
@@ -255,7 +254,6 @@ pub fn convert(path: &str, files: &[String], snapshot: &str) -> Result<(), Strin
     }
     install_local(path)?;
 
-    // Preserve the original index until every pointer and the tracking file are ready.
     let index = repo.index().map_err(|e| e.to_string())?;
     let index_path = index
         .path()
@@ -341,7 +339,6 @@ pub fn stage_if_lfs(repo: &Repository, files: &[String]) -> Result<bool, String>
     if version(path).is_none() {
         return Err("Install Git LFS before staging LFS files.".into());
     }
-    // Pass exact paths to Git's streaming clean filter, including paths with glob characters.
     if files.iter().any(|file| !safe_relative(file)) {
         return Err("A selected path cannot be staged safely with Git LFS.".into());
     }

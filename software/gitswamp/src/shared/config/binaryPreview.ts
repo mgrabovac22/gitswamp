@@ -5,7 +5,6 @@ export const MAX_IMAGE_PREVIEW_DIMENSION = 8192;
 
 let previewQueue: Promise<unknown> = Promise.resolve();
 
-// A stale selection must not start another IPC read or image decode.
 export function withBinaryPreviewSlot<T>(current: () => boolean, task: () => Promise<T>): Promise<T | undefined> {
   const next = previewQueue.then(() => current() ? task() : undefined);
   previewQueue = next.catch(() => undefined);
@@ -21,7 +20,6 @@ function validateDimensions(width: number, height: number) {
   }
 }
 
-// Inspect compressed headers before handing a file to the browser decoder.
 export function validateImagePreview(bytes: Uint8Array, path: string): void {
   if (!bytes.length) throw new Error("Image is empty");
   if (bytes.length > MAX_IMAGE_PREVIEW_BYTES) throw new Error("File is too large to preview (10 MB limit)");
@@ -63,8 +61,8 @@ export function validateImagePreview(bytes: Uint8Array, path: string): void {
           validateDimensions(view.getUint16(offset + 4, true), view.getUint16(offset + 6, true));
           const packed = bytes[offset + 8]!;
           offset += 9 + ((packed & 0x80) ? 3 * (1 << ((packed & 7) + 1)) : 0);
-          offset++; // LZW code size
-        } else if (block === 0x21) offset++; // extension label
+          offset++;
+        } else if (block === 0x21) offset++;
         else throw new Error("Invalid GIF image");
         while (offset < bytes.length) {
           const length = bytes[offset++]!;
@@ -122,7 +120,6 @@ export function validateImagePreview(bytes: Uint8Array, path: string): void {
       if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw new Error("SVG document declarations are not previewed");
       const xml = new DOMParser().parseFromString(text, "image/svg+xml");
       const svg = xml.documentElement;
-      // No embedded media, recursion, filters, scripts or external references.
       if (svg.localName !== "svg" || xml.querySelector("parsererror, script, foreignObject, image, use, filter, animate, animateTransform, animateMotion, set, style") || xml.querySelectorAll("*").length > 2000) {
         throw new Error("Complex or animated SVG is not previewed to limit memory use");
       }

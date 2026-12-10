@@ -243,6 +243,16 @@ Preview reads are serialized and only the selected file's two sides are retained
 
 Each image is limited to 10 MB, 8 million pixels and 8192 pixels per side. PNG, JPEG, static GIF/WebP, BMP, ICO and simple SVG previews are supported; browser decoding support still applies. Animated images, TIFF/AVIF, oversized images and complex SVG files show a message instead of starting an unrestricted decode. SVG has an additional 256 KB limit and rejects embedded/external content, filters, animation and styles. These bounds limit preview work; actual process RAM also depends on the WebView's decoder and graphics caches.
 
+## Compare PDF and Word Documents
+
+Opening a PDF, Word (`.docx`, `.docm`, `.dotx`, `.dotm`), OpenDocument text (`.odt`, `.ott`) or RTF file in a commit, Working Changes or a branch workspace shows the document's readable text instead of binary data, XML or RTF markup. The book icon in the diff toolbar switches back to this view after choosing another one; opening a plain text file again restores the diff or split view that was in use before.
+
+**Side by side** shows **Previous** and **Current** next to each other. **Inline** lists removed and added paragraphs one after another. Changed paragraphs are paired and the words that differ are highlighted, while added and removed paragraphs are tinted. Long unchanged stretches fold to three paragraphs of context around each change. Choose **Show N unchanged paragraphs** to open one stretch or **Whole document** to read everything. The toolbar counts added (+), removed (−) and changed (~) paragraphs.
+
+Each paragraph of a Word or OpenDocument file is one row. In a PDF each printed line is one row, and pages follow each other. The comparison uses the same Previous and Current sides as image comparisons, follows renames and reports a side that is missing, password protected or unreadable. Word, OpenDocument and RTF comparisons leave out tracked deletions, comments, headers, footers and pictures; a PDF includes all of its printed text. Scanned PDFs that contain only pictures of text show a notice because they have no selectable text. If only formatting, images or layout changed, the view says that the text is identical.
+
+Text is extracted in the native backend, so the document bytes never reach the WebView. Each side is limited to 48 MB of file data and 1 MB of extracted text, and a comparison shows at most 30,000 paragraphs; the view says when a limit cut the text. Rows are added to the page in steps of 300 as you scroll, and nothing is stored on disk or in local storage. Working-file refresh compares file metadata first and extracts the text again only when the file changed. Old binary `.doc` files are not supported.
+
 ## Large Commits and Coloring
 
 Selecting a large commit shows **Loading changed files...** while metadata is calculated in the background. File statistics are still computed, not replaced with guesses. The first read can take time due to disk speed, Git object storage and file size.
@@ -285,6 +295,7 @@ The package includes a standard description, update text, AppStream metadata and
 | Active-operation notices | `src/shared/notifications/useRepositoryOperationNotice.ts` |
 | Editor guards | `src/shared/ui/FileDiffViewer.vue`, `CodeTextEditor.vue` |
 | Image and binary comparison | `src/shared/ui/BinaryDiffViewer.vue`, `src/shared/config/binaryPreview.ts`, `src-tauri/src/services/diff_service.rs` |
+| PDF and Word comparison | `src/shared/ui/DocumentDiffViewer.vue`, `src/shared/config/documentPreview.ts`, `src-tauri/src/services/document_text/`, `src-tauri/src/services/document_diff.rs` |
 | Syntax worker | `src/shared/config/code-view/useDiffSyntax.ts`, `syntaxQueue.ts`, `syntax.worker.ts` |
 | Windowed file lists | `src/shared/ui/useWindowedRows.ts`, `src/view/commit/CommitDetails.vue` |
 | Asynchronous native reads | `src-tauri/src/commands/commit_files.rs`, `repository.rs` |

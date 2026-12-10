@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, watch, onMounted, onUnmounted } from "vue";
+import { ref, shallowRef, computed, watch, onMounted, onUnmounted, defineAsyncComponent } from "vue";
 import { invoke } from "@tauri-apps/api/core";
-import { FileText, Pencil, ChevronUp, ChevronDown, Undo2, Eye, Edit3, Save, RotateCcw, Play, Pause, StepBack, StepForward, Share2, Users, Columns2, History, Paintbrush, Image as ImageIcon } from "lucide-vue-next";
+import { FileText, Pencil, ChevronUp, ChevronDown, Undo2, Eye, Edit3, Save, RotateCcw, Play, Pause, StepBack, StepForward, Share2, Users, Columns2, History, Paintbrush, Image as ImageIcon, BookOpenText } from "lucide-vue-next";
 import type { FileDiff, DiffLine, CommitInfo, CommitFileInfo, FileBlameLine } from "@/types";
 import { splitFilePath } from "@/shared/codeView";
 import { useDiffSyntax } from "@/shared/config/code-view/useDiffSyntax";
@@ -15,12 +15,15 @@ import {
 import { useToast } from "@/shared/notifications/useToast";
 import { useGit } from "@/domain/git/UseGit";
 import { isImageFilePath } from "@/shared/config/imagePreview";
+import { isDocumentFilePath } from "@/shared/config/documentPreview";
 import BinaryDiffViewer from "@/shared/ui/BinaryDiffViewer.vue";
 import CloseIconButton from "@/shared/ui/CloseIconButton.vue";
 import CodeTextEditor from "@/shared/ui/CodeTextEditor.vue";
 import DiffLineAction from "@/shared/ui/DiffLineAction.vue";
 import logoCrocGif from "@/assets/logo_croc.gif";
 import logoCrocLoadingGif from "@/assets/logo_croc_loading.gif";
+
+const DocumentDiffViewer = defineAsyncComponent(() => import("@/shared/ui/DocumentDiffViewer.vue"));
 
 const props = defineProps<{
   repoPath: string;
@@ -37,7 +40,7 @@ const emit = defineEmits<{
   refresh: [];
 }>();
 
-type ViewMode = "diff" | "split-diff" | "file-diff" | "image-diff" | "edit" | "time-lapse";
+type ViewMode = "diff" | "split-diff" | "file-diff" | "image-diff" | "document-diff" | "edit" | "time-lapse";
 const viewMode = ref<ViewMode>("diff");
 const loadingLetters = ["L", "o", "a", "d", "i", "n", "g"];
 const MAX_HIGHLIGHT_LINES = 6000;
@@ -45,6 +48,7 @@ const MAX_HIGHLIGHT_CHARS = 450000;
 
 const diff = shallowRef<FileDiff | null>(null);
 const binaryViewer = ref<InstanceType<typeof BinaryDiffViewer> | null>(null);
+const documentViewer = ref<{ refresh: () => Promise<void> } | null>(null);
 const fileContent = ref<string>("");
 const editContent = ref<string>("");
 const loading = ref(true);
@@ -281,6 +285,21 @@ const isWorkingChanges = computed(() => !props.commitSha);
 const isUnstaged = computed(() => isWorkingChanges.value && !props.staged);
 const fileNameParts = computed(() => splitFilePath(props.filePath));
 const isImageFile = computed(() => isImageFilePath(props.filePath));
+const isDocumentFile = computed(() => isDocumentFilePath(props.filePath));
+/** The text view a document replaced, restored when a plain file is opened again. */
+let modeBeforeDocument: ViewMode = "diff";
+
+/** Documents open as readable text; other files go back to the view they replaced. */
+function documentViewModeFor(mode: ViewMode): ViewMode {
+  if (isDocumentFile.value) {
+    if (mode !== "diff" && mode !== "split-diff" && mode !== "image-diff") return mode;
+    modeBeforeDocument = mode === "split-diff" ? "split-diff" : "diff";
+    return "document-diff";
+  }
+  return mode === "document-diff" ? modeBeforeDocument : mode;
+}
+
+viewMode.value = documentViewModeFor(viewMode.value);
 const blameSupportedView = computed(() => viewMode.value === "diff" || viewMode.value === "split-diff");
 const blamePanelVisible = computed(() => showBlamePanel.value && blameSupportedView.value);
 const fileJourneyAvailable = computed(() => {
@@ -784,13 +803,15 @@ watch(
     hasUnsavedChanges.value = false;
     diff.value = null;
     if (viewMode.value === "image-diff" && !isImageFile.value) viewMode.value = "diff";
+    const nextMode = documentViewModeFor(viewMode.value);
     highlightedLineCache.value.clear();
     currentHunkIndex.value = 0;
     blameError.value = null;
-    if (showBlamePanel.value) {
+    if (showBlamePanel.value && nextMode === viewMode.value) {
       void loadFileBlame(true);
     }
-    if (viewMode.value === "edit" && isWorkingChanges.value) void loadFileForEdit();
+    if (nextMode !== viewMode.value) viewMode.value = nextMode;
+    else if (viewMode.value === "edit" && isWorkingChanges.value) void loadFileForEdit();
     else if (viewMode.value === "edit") viewMode.value = "diff";
     else if (viewMode.value === "time-lapse") void loadTimeLapseFrames();
     else void reload();
@@ -824,7 +845,7 @@ watch(viewMode, (mode) => {
     loadFileContentAsync();
   } else if (mode === "time-lapse") {
     void loadTimeLapseFrames();
-  } else if (mode === "image-diff") {
+  } else if (mode === "image-diff" || mode === "document-diff") {
     if (!diff.value) reload();
   } else {
     reload();
@@ -1264,8 +1285,9 @@ function startFileWatch() {
       && viewMode.value !== "edit" && viewMode.value !== "time-lapse";
     
     try {
-      if (diff.value?.is_binary || viewMode.value === "image-diff") {
+      if (diff.value?.is_binary || viewMode.value === "image-diff" || viewMode.value === "document-diff") {
         await binaryViewer.value?.refresh();
+        await documentViewer.value?.refresh();
         return;
       }
       const newDiff = await invoke<FileDiff>("get_working_diff", {
@@ -2699,6 +2721,19 @@ watch(
               <ImageIcon class="w-3.5 h-3.5" />
             </button>
             <button
+              v-if="isDocumentFile"
+              @click="viewMode = 'document-diff'"
+              :class="[
+                'px-2 py-1.5 transition-colors',
+                viewMode === 'document-diff'
+                  ? 'bg-[var(--primary)] text-white'
+                  : 'text-[var(--muted-foreground)] hover:text-[var(--foreground)]'
+              ]"
+              title="Readable document comparison"
+            >
+              <BookOpenText class="w-3.5 h-3.5" />
+            </button>
+            <button
               @click="viewMode = 'time-lapse'"
               :disabled="!!diff?.is_binary"
               :class="[
@@ -2785,6 +2820,20 @@ watch(
       <div v-else-if="error" class="flex flex-col items-center justify-center h-full gap-2">
         <div class="text-red-400">{{ error }}</div>
         <button @click="reload()" class="text-xs text-[var(--diff-link)] hover:underline">Retry</button>
+      </div>
+
+      <div
+        v-else-if="diff && isDocumentFile && viewMode === 'document-diff'"
+        class="h-full min-h-0"
+      >
+        <DocumentDiffViewer
+          ref="documentViewer"
+          :repo-path="repoPath"
+          :file-path="filePath"
+          :old-path="diff.old_path ?? fallbackOldPath ?? null"
+          :commit-sha="commitSha ?? null"
+          :staged="staged ?? false"
+        />
       </div>
 
       <div

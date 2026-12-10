@@ -35,10 +35,6 @@ fn clone_folder_from_path(path: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
-/// Remote clone sources are normalised before they reach libgit2: a trailing
-/// `/` (copied from the browser address bar) makes the smart-HTTP endpoint
-/// `.../repo//info/refs`, which servers answer with misleading authentication
-/// or "not found" errors (issue #27). Local paths are left untouched.
 pub(crate) fn normalize_clone_source(source: &str) -> String {
     let trimmed = source.trim();
     let is_scp_like = !trimmed.contains("://")
@@ -55,7 +51,6 @@ pub(crate) fn normalize_clone_source(source: &str) -> String {
         return trimmed.to_string();
     }
     let without_slashes = trimmed.trim_end_matches('/');
-    // Keep at least "scheme://host" intact.
     if without_slashes.ends_with(':') || without_slashes.ends_with("://") || without_slashes.is_empty() {
         return trimmed.to_string();
     }
@@ -2285,8 +2280,7 @@ impl GitService {
         if base.as_os_str().is_empty() {
             return Err("Choose a folder to clone into.".to_string());
         }
-        // The default clone folder (e.g. ~/Repozitoriji) may not exist yet on a
-        // fresh machine; create it instead of failing with an IO error.
+
         if !base.exists() {
             std::fs::create_dir_all(base)
                 .map_err(|e| format!("Could not create clone folder {}: {e}", base.display()))?;
@@ -2607,7 +2601,6 @@ impl GitService {
             let author = commit.author();
             let author_name = author.name().unwrap_or("Unknown");
             let author_email = author.email().unwrap_or("");
-            // Ordinary message search already includes the literal Co-authored-by trailers.
             if coauthor.is_none()
                 && !message.to_lowercase().contains(&q)
                 && !author_name.to_lowercase().contains(&q)
@@ -3453,6 +3446,16 @@ impl GitService {
         side: &str,
     ) -> Result<Vec<u8>, String> {
         DiffService::get_file_bytes(path, file_path, old_path, sha, staged, side)
+    }
+
+    pub fn get_document_diff(
+        path: &str,
+        file_path: &str,
+        old_path: Option<&str>,
+        sha: Option<&str>,
+        staged: bool,
+    ) -> Result<crate::models::DocumentDiff, String> {
+        DiffService::get_document_diff(path, file_path, old_path, sha, staged)
     }
 
     pub fn get_file_blame(

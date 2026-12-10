@@ -179,7 +179,6 @@ async function loadBinary(checkOnly = false) {
 
     if (!isImage.value) return;
 
-    // Publish each side immediately so invalidation/unmount always owns its URL.
     const oldValue = await loadSide("old", result.old, token);
     if (token !== loadToken) {
       if (oldValue) URL.revokeObjectURL(oldValue);

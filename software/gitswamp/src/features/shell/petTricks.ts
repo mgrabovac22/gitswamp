@@ -119,7 +119,6 @@ function wallPoses(start: number, end: number, poses: [number, PetPoseName][]) {
   })) };
 }
 
-// CSS keyframes in pet-wall-route follow this same 20-second timeline.
 export const PET_WALL_ASCENT = wallPoses(3.2, 15.4, [
   [3.2, "rest"], [3.5, "wallReach"], [3.98, "wallPull"], [4.28, "wallGrip"],
   [4.56, "wallGrip"], [4.81, "wallSwap"], [5.21, "wallPull"], [5.63, "wallReach"],

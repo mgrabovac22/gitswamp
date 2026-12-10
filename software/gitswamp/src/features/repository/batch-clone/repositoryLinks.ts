@@ -77,7 +77,6 @@ export function repositoryPathFromWebPath(provider: RepositoryLinkProvider, rawP
     return segments.length >= 2 ? `${segments[0]}/${cleanPath(segments[1]!)}` : "";
   }
   if (provider === "gitlab") {
-    // GitLab supports nested groups; web routes start at the "/-/" separator.
     const dash = segments.indexOf("-");
     const repoSegments = dash >= 0 ? segments.slice(0, dash) : segments;
     return repoSegments.length >= 2 ? repoSegments.map(cleanPath).join("/") : "";
@@ -113,7 +112,6 @@ function hostedLink(host: string, rawPath: string, port?: string): ParsedReposit
   const provider = repositoryProviderFromHost(normalisedHost);
   if (provider === "azure") {
     if (normalisedHost === "ssh.dev.azure.com") {
-      // git@ssh.dev.azure.com:v3/org/project/repo
       const parts = cleanPath(rawPath).split("/").filter(Boolean);
       if (parts[0] === "v3" && parts.length >= 4) {
         return azureLink("dev.azure.com", `${parts[1]}/${parts[2]}/_git/${parts[3]}`);
@@ -177,8 +175,6 @@ export function parseRepositoryLink(token: string): ParsedRepositoryLink | null 
   if (scp && !SCHEME_RE.test(input)) {
     const link = hostedLink(scp[2]!, scp[3]!);
     if (!link) return null;
-    // Keep the SSH remote exactly as typed (custom users such as org-123@github.com).
-    // An unknown server may not serve HTTPS at all, so do not invent an HTTPS URL for it.
     return { ...link, cloneUrlSsh: normalizeCloneUrl(input), cloneUrlHttps: link.provider === "git" ? "" : link.cloneUrlHttps };
   }
 
@@ -190,11 +186,9 @@ export function parseRepositoryLink(token: string): ParsedRepositoryLink | null 
       const link = hostedLink(url.hostname, url.pathname, isSsh ? undefined : url.port || undefined);
       if (!link) return null;
       if (isSsh) {
-        // Keep custom SSH ports / users exactly as typed.
         return { ...link, cloneUrlSsh: normalizeCloneUrl(input), cloneUrlHttps: link.provider === "git" ? "" : link.cloneUrlHttps };
       }
       if (link.provider === "git") {
-        // Unknown servers: clone exactly what was pasted (minus trailing slashes).
         return { ...link, cloneUrlHttps: normalizeCloneUrl(`${url.origin}${url.pathname}`) };
       }
       return link;
@@ -203,7 +197,6 @@ export function parseRepositoryLink(token: string): ParsedRepositoryLink | null 
     }
   }
 
-  // "github.com/owner/repo" without a scheme.
   if (KNOWN_HOST_RE.test(input)) {
     return parseRepositoryLink(`https://${input}`);
   }
@@ -230,8 +223,6 @@ export function splitPastedRepositoryText(raw: string): string[] {
     const trimmed = line.trim();
     if (!trimmed) continue;
     const parts = trimmed.split(/[\s,;]+/).filter(Boolean);
-    // "a/b, c/d" is two links, but "/home/ana/My Repos/tool" is one path with a space in it:
-    // a line that starts with a local path only splits into other full paths or URLs.
     const splitsCleanly = parts.length > 1
       && parts.every(part => parseRepositoryLink(part))
       && (!isLocalPath(trimmed) || parts.every(isStandaloneLocation));

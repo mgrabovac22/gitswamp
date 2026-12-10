@@ -402,6 +402,34 @@ invoke("get_commit_diff", {
 }): Promise<FileDiff>
 ```
 
+#### get_document_diff
+
+```typescript
+invoke("get_document_diff", {
+  path: string;
+  filePath: string;          // .pdf, .docx/.docm/.dotx/.dotm, .odt/.ott or .rtf
+  oldPath: string | null;    // previous path of a renamed file
+  sha: string | null;        // commit to compare with its first parent
+  staged: boolean;           // HEAD vs index instead of index vs working file
+}): Promise<DocumentDiff>
+
+// Response
+{
+  format: string;            // "PDF", "Word", "OpenDocument" or "RTF"
+  old: DocumentSideInfo;     // { exists, size, pages, lines, truncated, error }
+  new: DocumentSideInfo;
+  rows: DocumentDiffRow[];   // { kind: "same" | "added" | "removed" | "modified",
+                             //   old_line, new_line, text?, old_segments?, new_segments? }
+  added: number;
+  removed: number;
+  modified: number;
+  rows_truncated: boolean;   // more than 30,000 rows
+}
+
+// Text is extracted in the backend; only text rows are returned.
+// An unreadable side sets its `error` instead of failing the whole call.
+```
+
 #### get_file_content
 
 ```typescript

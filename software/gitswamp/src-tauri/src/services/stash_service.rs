@@ -167,7 +167,6 @@ impl StashService {
         let oid = selection::open_stash(repo, index, None)
             .map_err(|message| git2::Error::from_str(&message))?;
         repo.stash_apply(index, Some(options))?;
-        // libgit2 may return success while leaving index conflicts; never drop that stash.
         if repo.index()?.has_conflicts() {
             return Err(git2::Error::from_str("Stash restoration created conflicts. The original stash was kept."));
         }

@@ -26,7 +26,6 @@ export function usePetTrickMotion(
         if (ground && !grand) active.push(ground.animate(trickFrames(id, "shadow"), timing));
         if (tail) active.push(tail.animate(trickFrames(id, "tail"), timing));
       }
-      // Limb tracks use the same schedule on the SVG clock; no per-frame JS is needed.
       if (typeof startTime === "number") for (const animation of active) animation.startTime = startTime;
     }
     const sync = () => { if (reduced()) cancel(); };

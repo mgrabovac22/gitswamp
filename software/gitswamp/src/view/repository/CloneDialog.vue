@@ -486,7 +486,6 @@ async function onClone() {
   cloning.value = true;
   cloneError.value = null;
   const customFolderName = cloneFolderName.value.trim() || null;
-  // Trailing slashes copied from the browser broke cloning (issue #27).
   const url = normalizeCloneUrl(cloneUrl.value);
   cloneUrl.value = url;
   emit(

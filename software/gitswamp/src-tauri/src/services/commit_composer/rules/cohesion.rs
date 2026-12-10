@@ -314,7 +314,6 @@ fn owned_feature(path: &str) -> Option<&str> {
     {
         return None;
     }
-    // The module's conventional subfolders are not separate features.
     while let Some((ancestor, label)) = parent.rsplit_once('/') {
         if !structural(label) {
             break;
@@ -509,7 +508,6 @@ fn join_owned_features(
                 .iter_mut()
                 .filter(|feature| !feature.common.is_disjoint(&evidence.terms));
             if let (Some(feature), None) = (matches.next(), matches.next()) {
-                // Keep a common term across all members; one mixed diff cannot bridge two features.
                 feature.common.retain(|term| evidence.terms.contains(term));
                 sets.join(feature.root, root);
                 feature.joined = true;

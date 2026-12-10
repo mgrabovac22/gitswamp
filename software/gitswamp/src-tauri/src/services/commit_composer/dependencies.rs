@@ -304,7 +304,6 @@ fn literal_include(line: &str, resolver: Resolver) -> Option<&str> {
             let Some((before, after)) = line.split_once(name) else {
                 continue;
             };
-            // Require a standalone macro name and a literal, not concat! or OUT_DIR.
             if before.contains(['"', '\''])
                 || before.ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
             {
@@ -461,7 +460,6 @@ impl<'a> Check<'a> {
             .filter(|path| family(path).is_some())
             .map(str::to_owned)
             .collect();
-        // Unchanged callers only need checking when they reference an affected provider.
         let affected: BTreeSet<_> = changes
             .iter()
             .filter(|file| {

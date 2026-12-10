@@ -148,7 +148,6 @@ export function dedupeCandidates(items: OrganisationRepoCandidate[]): Organisati
       merged.set(repo.id, repo);
       continue;
     }
-    // Prefer the entry that carries the stronger access information.
     const better = existing.accessSource === "public" && repo.accessSource === "connected"
       || viewerRoleRank(repo.viewerRole) < viewerRoleRank(existing.viewerRole);
     if (better) merged.set(repo.id, { ...repo, stars: Math.max(repo.stars, existing.stars) });
@@ -194,7 +193,6 @@ export function groupCandidates(items: OrganisationRepoCandidate[]): Organisatio
     group.repos.push(repo);
     groups.set(key, group);
   }
-  // Groups keep the order of their best repository, so ranking stays visible.
   return Array.from(groups.values());
 }
 

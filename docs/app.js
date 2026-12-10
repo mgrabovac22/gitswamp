@@ -489,10 +489,6 @@ async function initDownloads() {
 }
 
 function initHeader() {
-  // Scroll events fire faster than frames. Reading scrollHeight on every one forced a
-  // synchronous layout while images and fonts were still arriving, which made scrolling
-  // stutter during page load. Measure the page only when its size changes and write
-  // at most once per frame.
   let maxScroll = 0;
   let frame = 0;
   let scrolled = null;
@@ -626,7 +622,6 @@ function initCounters() {
 function initStageParallax() {
   if (!nodes.stage || !window.matchMedia("(pointer: fine)").matches) return;
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  // One layout read per hover and one style write per frame, instead of both per pointer event.
   let rect = null;
   let frame = 0;
   let lastEvent = null;
@@ -787,8 +782,6 @@ function initPaletteDemo() {
     typeQuery(items[active].dataset.query || "", cycle);
   };
 
-  // The typing loop rewrote text every ~70 ms forever, even off screen. Run it only
-  // while the demo is visible and the tab is in front.
   let onScreen = !("IntersectionObserver" in window);
   let running = false;
   const start = () => {
