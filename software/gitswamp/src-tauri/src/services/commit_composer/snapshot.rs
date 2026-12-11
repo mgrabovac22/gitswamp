@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use git2::{
     Delta, DiffFindOptions, DiffOptions, FileMode, Index, ObjectType, Oid, Patch, Repository,
@@ -17,6 +18,7 @@ use super::{chunks, git_err, head, rules, Change, MAX_INDEX, PATCH_FILE_LIMIT, S
 use crate::repositories::git_repository::GitRepository as Git;
 
 const MAX_FILES: usize = 2000;
+const INDEX_COPY_AGE: Duration = Duration::from_secs(315_619_200);
 const MAX_INPUT: u64 = 256 * 1024 * 1024;
 
 pub(super) struct Snapshot {
@@ -38,6 +40,13 @@ pub(super) fn relative(bytes: &[u8]) -> Result<&str, String> {
         .ok()
         .filter(|path| safe_relative(path))
         .ok_or_else(|| "The changes include a path the composer cannot safely handle.".into())
+}
+
+pub(super) fn write_index_copy(target: &Path, bytes: &[u8]) -> Result<(), String> {
+    let mut file = fs::File::create(target).map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
+    file.set_modified(SystemTime::UNIX_EPOCH + INDEX_COPY_AGE)
+        .map_err(|e| e.to_string())
 }
 
 fn stage_paths(path: &str, target: &Path, objects: &Path, paths: &[String]) -> Result<(), String> {
@@ -208,7 +217,7 @@ impl Snapshot {
             .map_err(|e| e.to_string())?;
         let original = temp.path().join("index");
         if let Some(bytes) = &original_index {
-            fs::write(&original, bytes).map_err(|e| e.to_string())?;
+            write_index_copy(&original, bytes)?;
         }
         stage_paths(path, &original, &objects, &working)?;
         let mut index = Index::open(&original).map_err(git_err)?;

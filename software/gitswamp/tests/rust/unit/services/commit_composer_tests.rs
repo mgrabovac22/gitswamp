@@ -1430,3 +1430,32 @@ fn refuses_oversize_without_writing_an_object_or_a_commit() {
     assert_eq!(f.git(&["count-objects"]), before);
     assert_eq!(f.git(&["rev-list", "--count", "HEAD"]), "1");
 }
+
+#[test]
+fn index_copy_makes_git_read_edits_that_keep_their_cached_size_and_time() {
+    // Windows directory listings can report a just-edited file with its old size and time,
+    // which made `git add` on the snapshot copy keep the old content now and then.
+    let f = Fixture::new(false);
+    f.write("note.txt", "base\nkeep\n");
+    f.git(&["add", "note.txt"]);
+    f.git(&["commit", "-m", "Base"]);
+    let file = f.0.path().join("note.txt");
+    let cached = fs::metadata(&file).unwrap().modified().unwrap();
+    f.write("note.txt", "different\n");
+    fs::File::options()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_modified(cached)
+        .unwrap();
+
+    let temp = tempfile::tempdir().unwrap();
+    let copy = temp.path().join("index");
+    snapshot::write_index_copy(&copy, &fs::read(f.0.path().join(".git/index")).unwrap()).unwrap();
+    let env = [("GIT_INDEX_FILE", copy.as_os_str())];
+    // Exact file times keep Git from noticing the edit through a fresher listing.
+    Git::git_output(f.path(), &["-c", "core.fscache=false", "add", "-A", "--", "note.txt"], &env)
+        .unwrap();
+    let staged = Git::git_cli_with_env(f.path(), &["ls-files", "-s", "note.txt"], &env).unwrap();
+    assert!(staged.contains(&f.git(&["hash-object", "note.txt"])), "{staged}");
+}
